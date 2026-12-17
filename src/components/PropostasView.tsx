@@ -248,6 +248,23 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
     return vMen;
   };
 
+  const getPropostaCobrancaInfo = (itemsList?: any[]) => {
+    const list = Array.isArray(itemsList) ? itemsList : [];
+    const hasVenda = list.some(it => it?.tipoCobranca === 'venda');
+    const hasLicenca = list.some(it => it?.tipoCobranca !== 'venda');
+    const isOnlyVenda = list.length > 0 && hasVenda && !hasLicenca;
+    const isMixed = hasVenda && hasLicenca;
+    return {
+      isOnlyVenda,
+      isMixed,
+      labelCurto: isOnlyVenda ? 'Venda' : isMixed ? 'Venda/Lic' : 'Lic',
+      labelColuna: isOnlyVenda ? 'Venda' : isMixed ? 'Venda / Licença' : 'Licença',
+      labelLongo: isOnlyVenda ? 'Valor de Venda' : isMixed ? 'Venda / Licenças' : 'Licenças de Software',
+      labelDesconto: isOnlyVenda ? 'Desconto na Venda' : isMixed ? 'Desconto Venda / Licença' : 'Desconto da Licença',
+      labelBase: isOnlyVenda ? 'Venda' : isMixed ? 'Venda / Licenças' : 'Licenças',
+    };
+  };
+
   const getWhatsappProposalText = (p: Proposta) => {
     const rawPhone = p.clienteTelefone || p.telefone || '';
     const clean = rawPhone.replace(/\D/g, '');
@@ -255,6 +272,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
     const fullPhone = clean.startsWith('55') ? clean : '55' + clean;
     const clientName = p.clienteNome || p.contato || 'Cliente';
     const companyName = p.clienteEmpresa || p.empresa || 'seu posto';
+    const cobranca = getPropostaCobrancaInfo(p.itens);
 
     const dLicVal = p.descontoLicencaValor ?? 0;
     const dImpVal = p.descontoImplantacaoValor ?? (p.descontoImplantacao ?? 0);
@@ -263,7 +281,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
 
     let descTexto = '';
     if (dLicVal > 0) {
-      descTexto += `• Desconto Licença: -${formatMoney(dLicVal)} (${p.descontoLicencaPercentual || 0}%)\n`;
+      descTexto += `• ${cobranca.labelDesconto}: -${formatMoney(dLicVal)} (${p.descontoLicencaPercentual || 0}%)\n`;
     }
     if (dImpVal > 0) {
       descTexto += `• Desconto Implantação: -${formatMoney(dImpVal)} (${p.descontoImplantacaoPercentual || 0}%)\n`;
@@ -280,14 +298,17 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
     const vMen = getValorMensalidade(p);
     const vMenLiq = getValorMensalidadeLiquida(p);
     const totalInvestLiquido = Math.max(0, (vLic - dLicVal) + (vImp - dImpVal) - (p.descontoAplicarEm !== 'mensalidade' ? legacyDesc : 0));
+    const omitMensalidade = cobranca.isOnlyVenda && vMen === 0 && vMenLiq === 0;
 
     const msg = encodeURIComponent(
       `Olá ${clientName}! Segue o resumo da sua proposta comercial da FERA SISTEMA DO BRASIL para ${companyName}:\n\n` +
-        `• Licenças de Software: ${formatMoney(vLic)}\n` +
+        `• ${cobranca.labelLongo}: ${formatMoney(vLic)}\n` +
         `• Serviços de Implantação: ${formatMoney(vImp)}\n` +
         descTexto +
         `• Investimento Total Líquido: ${formatMoney(totalInvestLiquido)}\n` +
-        `• Mensalidade Recorrente Líquida: ${formatMoney(vMenLiq)}/mês` + (dMenVal > 0 ? ` (De ${formatMoney(vMen)} com desconto)` : '') + `\n\n` +
+        (omitMensalidade
+          ? `\n`
+          : `• Mensalidade Recorrente Líquida: ${formatMoney(vMenLiq)}/mês` + (dMenVal > 0 ? ` (De ${formatMoney(vMen)} com desconto)` : '') + `\n\n`) +
         `Estamos à disposição para alinhar o cronograma de implantação!`
     );
     return `https://wa.me/${fullPhone}?text=${msg}`;
@@ -325,11 +346,12 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
       produtoId: p.id,
       nome: p.nome,
       descricao: p.descricao,
-      tipo: p.tipo,
+      tipo: p.tipo || p.categoria,
+      tipoCobranca: p.tipoCobranca || 'licenca',
       quantidade: 1,
       precoUnitario: p.preco,
       implantacao: p.implantacao,
-      mensalidade: p.mensalidade,
+      mensalidade: p.tipoCobranca === 'venda' ? 0 : p.mensalidade,
       modulosInclusos: p.modulos.map(m => m.nome)
     };
 
@@ -395,6 +417,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
       nome: it.nome || 'Sistema',
       descricao: it.descricao || '',
       tipo: it.tipo || 'sistema',
+      tipoCobranca: it.tipoCobranca || 'licenca',
       quantidade: it.quantidade || it.qtd || 1,
       precoUnitario: it.precoUnitario ?? it.preco ?? 0,
       implantacao: it.implantacao ?? 0,
@@ -699,51 +722,64 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                         <div className="text-[10px] text-zinc-400">Validade: {p.validadeDias || 15} dias</div>
                       </td>
                       <td className="p-3.5">
-                        <div className="text-emerald-400 font-semibold">
-                          Lic: {formatMoney(getValorLicenca(p))}
-                          {p.descontoLicencaValor && p.descontoLicencaValor > 0 ? (
-                            <span className="text-amber-400 text-[10px] ml-1 font-normal">
-                              (-{formatMoney(p.descontoLicencaValor)})
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="text-[11px] text-zinc-300">
-                          Impl: {formatMoney(getValorImplantacao(p))}
-                          {p.descontoImplantacaoValor && p.descontoImplantacaoValor > 0 ? (
-                            <span className="text-amber-400 text-[10px] ml-1 font-normal">
-                              (-{formatMoney(p.descontoImplantacaoValor)})
-                            </span>
-                          ) : null}
-                          {' '}• Mens:{' '}
-                          <span className="font-medium text-[#3ecf8e]">
-                            {formatMoney(getValorMensalidadeLiquida(p))}/mês
-                          </span>
-                          {(p.descontoMensalidadeValor ?? p.descontoMensalidade ?? 0) > 0 ? (
-                            <span className="text-amber-400 text-[10px] ml-1 font-normal">
-                              (-{formatMoney(p.descontoMensalidadeValor ?? p.descontoMensalidade ?? 0)})
-                            </span>
-                          ) : null}
-                        </div>
-                        {((p.descontoLicencaValor && p.descontoLicencaValor > 0) || 
-                          (p.descontoImplantacaoValor && p.descontoImplantacaoValor > 0) || 
-                          ((p.descontoMensalidadeValor ?? p.descontoMensalidade ?? 0) > 0) || 
-                          (p.descontoValor && p.descontoValor > 0) || 
-                          (p.desconto && p.desconto > 0)) && (
-                          <div className="text-[10px] text-amber-400 font-semibold mt-0.5 space-x-1 flex flex-wrap gap-y-0.5">
-                            {p.descontoLicencaValor && p.descontoLicencaValor > 0 ? (
-                              <span>Desc. Lic: -{formatMoney(p.descontoLicencaValor)}{p.descontoLicencaPercentual ? ` (${p.descontoLicencaPercentual}%)` : ''}</span>
-                            ) : null}
-                            {p.descontoImplantacaoValor && p.descontoImplantacaoValor > 0 ? (
-                              <span>Desc. Impl: -{formatMoney(p.descontoImplantacaoValor)}{p.descontoImplantacaoPercentual ? ` (${p.descontoImplantacaoPercentual}%)` : ''}</span>
-                            ) : null}
-                            {(p.descontoMensalidadeValor ?? p.descontoMensalidade ?? 0) > 0 ? (
-                              <span>Desc. Mens: -{formatMoney(p.descontoMensalidadeValor ?? p.descontoMensalidade ?? 0)}{p.descontoMensalidadePercentual ? ` (${p.descontoMensalidadePercentual}%)` : ''}</span>
-                            ) : null}
-                            {!p.descontoLicencaValor && !p.descontoImplantacaoValor && !(p.descontoMensalidadeValor ?? p.descontoMensalidade) && (p.descontoValor || p.desconto) ? (
-                              <span>Desc: -{formatMoney(p.descontoValor || p.desconto || 0)}{p.descontoPercentual ? ` (${p.descontoPercentual}%)` : ''}</span>
-                            ) : null}
-                          </div>
-                        )}
+                        {(() => {
+                          const cob = getPropostaCobrancaInfo(p.itens);
+                          const vMenLiq = getValorMensalidadeLiquida(p);
+                          const showMens = !(cob.isOnlyVenda && getValorMensalidade(p) === 0 && vMenLiq === 0);
+                          return (
+                            <>
+                              <div className="text-emerald-400 font-semibold">
+                                {cob.labelCurto}: {formatMoney(getValorLicenca(p))}
+                                {p.descontoLicencaValor && p.descontoLicencaValor > 0 ? (
+                                  <span className="text-amber-400 text-[10px] ml-1 font-normal">
+                                    (-{formatMoney(p.descontoLicencaValor)})
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="text-[11px] text-zinc-300">
+                                Impl: {formatMoney(getValorImplantacao(p))}
+                                {p.descontoImplantacaoValor && p.descontoImplantacaoValor > 0 ? (
+                                  <span className="text-amber-400 text-[10px] ml-1 font-normal">
+                                    (-{formatMoney(p.descontoImplantacaoValor)})
+                                  </span>
+                                ) : null}
+                                {showMens && (
+                                  <>
+                                    {' '}• Mens:{' '}
+                                    <span className="font-medium text-[#3ecf8e]">
+                                      {formatMoney(vMenLiq)}/mês
+                                    </span>
+                                    {(p.descontoMensalidadeValor ?? p.descontoMensalidade ?? 0) > 0 ? (
+                                      <span className="text-amber-400 text-[10px] ml-1 font-normal">
+                                        (-{formatMoney(p.descontoMensalidadeValor ?? p.descontoMensalidade ?? 0)})
+                                      </span>
+                                    ) : null}
+                                  </>
+                                )}
+                              </div>
+                              {((p.descontoLicencaValor && p.descontoLicencaValor > 0) ||
+                                (p.descontoImplantacaoValor && p.descontoImplantacaoValor > 0) ||
+                                ((p.descontoMensalidadeValor ?? p.descontoMensalidade ?? 0) > 0) ||
+                                (p.descontoValor && p.descontoValor > 0) ||
+                                (p.desconto && p.desconto > 0)) && (
+                                <div className="text-[10px] text-amber-400 font-semibold mt-0.5 space-x-1 flex flex-wrap gap-y-0.5">
+                                  {p.descontoLicencaValor && p.descontoLicencaValor > 0 ? (
+                                    <span>Desc. {cob.labelCurto}: -{formatMoney(p.descontoLicencaValor)}{p.descontoLicencaPercentual ? ` (${p.descontoLicencaPercentual}%)` : ''}</span>
+                                  ) : null}
+                                  {p.descontoImplantacaoValor && p.descontoImplantacaoValor > 0 ? (
+                                    <span>Desc. Impl: -{formatMoney(p.descontoImplantacaoValor)}{p.descontoImplantacaoPercentual ? ` (${p.descontoImplantacaoPercentual}%)` : ''}</span>
+                                  ) : null}
+                                  {(p.descontoMensalidadeValor ?? p.descontoMensalidade ?? 0) > 0 ? (
+                                    <span>Desc. Mens: -{formatMoney(p.descontoMensalidadeValor ?? p.descontoMensalidade ?? 0)}{p.descontoMensalidadePercentual ? ` (${p.descontoMensalidadePercentual}%)` : ''}</span>
+                                  ) : null}
+                                  {!p.descontoLicencaValor && !p.descontoImplantacaoValor && !(p.descontoMensalidadeValor ?? p.descontoMensalidade) && (p.descontoValor || p.desconto) ? (
+                                    <span>Desc: -{formatMoney(p.descontoValor || p.desconto || 0)}{p.descontoPercentual ? ` (${p.descontoPercentual}%)` : ''}</span>
+                                  ) : null}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="p-3.5">
                         <span
@@ -783,13 +819,16 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                           {p.clienteEmail && (
                             <button
                               onClick={() => {
+                                const cob = getPropostaCobrancaInfo(p.itens);
                                 const descVal = p.descontoValor ?? p.desconto ?? 0;
                                 const descTxt = descVal > 0 ? `\nDesconto Comercial: -${formatMoney(descVal)} (${p.descontoPercentual || 0}%)` : '';
+                                const vMen = getValorMensalidade(p);
+                                const mensTxt = cob.isOnlyVenda && vMen === 0 ? '' : `\nMensalidade Recorrente: ${formatMoney(vMen)}/mês`;
                                 onOpenEmailModal(
                                   p.clienteEmail,
                                   p.clienteNome,
                                   `Proposta Comercial ${p.numero} — FERA SISTEMA DO BRASIL`,
-                                  `Olá ${p.clienteNome}!\n\nSegue em anexo os detalhes da proposta comercial ${p.numero} para ${p.clienteEmpresa}.\n\nTotal Licenças: ${formatMoney(getValorLicenca(p))}\nTotal Implantação: ${formatMoney(getValorImplantacao(p))}${descTxt}\nMensalidade Recorrente: ${formatMoney(getValorMensalidade(p))}/mês\n\nFicamos à total disposição para esclarecer qualquer dúvida.\n\nAtenciosamente,\nFERA SISTEMA DO BRASIL`
+                                  `Olá ${p.clienteNome}!\n\nSegue em anexo os detalhes da proposta comercial ${p.numero} para ${p.clienteEmpresa}.\n\n${cob.labelLongo}: ${formatMoney(getValorLicenca(p))}\nTotal Implantação: ${formatMoney(getValorImplantacao(p))}${descTxt}${mensTxt}\n\nFicamos à total disposição para esclarecer qualquer dúvida.\n\nAtenciosamente,\nFERA SISTEMA DO BRASIL`
                                 );
                               }}
                               className="p-1.5 rounded-lg bg-zinc-950 hover:bg-blue-950 text-blue-400 hover:text-blue-300 border border-zinc-800 transition-colors"
@@ -996,7 +1035,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                     <option value="">+ Adicionar do Catálogo FERA</option>
                     {produtos.map(p => (
                       <option key={p.id} value={p.id}>
-                        {p.nome} — Lic: {formatMoney(p.preco)}
+                        {p.nome} — {p.tipoCobranca === 'venda' ? 'Venda' : 'Lic'}: {formatMoney(p.preco)}
                       </option>
                     ))}
                   </select>
@@ -1014,13 +1053,25 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                         className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2"
                       >
                         <div className="flex-1">
-                          <strong className="text-zinc-100 text-xs">{item.nome}</strong>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <strong className="text-zinc-100 text-xs">{item.nome}</strong>
+                            {item.tipoCobranca === 'venda' && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/40 text-sky-300 font-semibold">
+                                Venda + Implantação
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[10px] text-zinc-400 mt-0.5">
-                            Licença: {formatMoney(item.precoUnitario)} • Implantação:{' '}
-                            {formatMoney(item.implantacao)} • Mensalidade:{' '}
-                            <span className="text-emerald-400 font-semibold">
-                              {formatMoney(item.mensalidade)}/mês
-                            </span>
+                            {item.tipoCobranca === 'venda' ? 'Venda' : 'Licença'}: {formatMoney(item.precoUnitario)} • Implantação:{' '}
+                            {formatMoney(item.implantacao)}
+                            {!(item.tipoCobranca === 'venda' && item.mensalidade === 0) && (
+                              <>
+                                {' '}• Mensalidade:{' '}
+                                <span className="text-emerald-400 font-semibold">
+                                  {formatMoney(item.mensalidade)}/mês
+                                </span>
+                              </>
+                            )}
                           </div>
                           {item.modulosInclusos && (
                             <div className="text-[10px] text-zinc-400 mt-1">
@@ -1057,15 +1108,15 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                 )}
               </div>
 
-              {/* Desconto da Licença (Caixa 1) */}
+              {/* Desconto da Venda / Licença (Caixa 1) */}
               <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                   <label className="font-bold text-zinc-100 flex items-center gap-1.5 text-xs">
                     <DollarSign className="w-3.5 h-3.5 text-[#3ecf8e]" />
-                    <span>Desconto da Licença (Percentual % e Valor R$)</span>
+                    <span>{getPropostaCobrancaInfo(itens).labelDesconto} (Percentual % e Valor R$)</span>
                   </label>
                   <span className="text-[10px] text-zinc-400">
-                    Digite o percentual ou o valor em R$ para cálculo recíproco imediato (Base Licenças: {formatMoney(currentLicenca)})
+                    Digite o percentual ou o valor em R$ para cálculo recíproco imediato (Base {getPropostaCobrancaInfo(itens).labelBase}: {formatMoney(currentLicenca)})
                   </span>
                 </div>
 
@@ -1078,7 +1129,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                     <div className="relative">
                       <input
                         type="number"
-                        step="0.1"
+                        step="any"
                         min="0"
                         max="100"
                         placeholder="Ex: 10"
@@ -1130,7 +1181,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                       </span>
                       <input
                         type="number"
-                        step="0.01"
+                        step="any"
                         min="0"
                         placeholder="Ex: 500,00"
                         value={descontoLicencaValor === 0 ? '' : descontoLicencaValor}
@@ -1171,7 +1222,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                     <div className="relative">
                       <input
                         type="number"
-                        step="0.1"
+                        step="any"
                         min="0"
                         max="100"
                         placeholder="Ex: 10"
@@ -1223,7 +1274,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                       </span>
                       <input
                         type="number"
-                        step="0.01"
+                        step="any"
                         min="0"
                         placeholder="Ex: 500,00"
                         value={descontoImplantacaoValor === 0 ? '' : descontoImplantacaoValor}
@@ -1264,7 +1315,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                     <div className="relative">
                       <input
                         type="number"
-                        step="0.1"
+                        step="any"
                         min="0"
                         max="100"
                         placeholder="Ex: 10"
@@ -1316,7 +1367,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                       </span>
                       <input
                         type="number"
-                        step="0.01"
+                        step="any"
                         min="0"
                         placeholder="Ex: 100,00"
                         value={descontoMensalidadeValor === 0 ? '' : descontoMensalidadeValor}
@@ -1339,7 +1390,9 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
               {/* Resumo Financeiro da Proposta */}
               <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                 <div className="p-2 rounded-lg bg-zinc-900/80 border border-zinc-800/60">
-                  <span className="text-[10px] text-zinc-400 block">Licenças (Líquido)</span>
+                  <span className="text-[10px] text-zinc-400 block">
+                    {getPropostaCobrancaInfo(itens).labelBase} (Líquido)
+                  </span>
                   <span className="font-bold text-zinc-100 block">{formatMoney(currentLicencaLiquida)}</span>
                   {descontoLicencaValor > 0 ? (
                     <span className="text-[9px] text-amber-400 block mt-0.5">
@@ -1613,174 +1666,202 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
               )}
 
               {/* Items Table */}
-              <table className="w-full text-[10.5px] border-collapse mb-2">
-                <thead>
-                  <tr className="border-y border-slate-200 bg-[#f1f5f9] text-left text-[10px] font-bold text-slate-800">
-                    <th className="py-1.5 px-2.5 text-left font-bold text-slate-800">Sistema / Solução</th>
-                    <th className="py-1.5 px-2.5 text-center font-bold text-slate-800 w-14">Qtd</th>
-                    <th className="py-1.5 px-2.5 text-right font-bold text-slate-800 w-24">Licença</th>
-                    <th className="py-1.5 px-2.5 text-right font-bold text-slate-800 w-28">Implantação</th>
-                    <th className="py-1.5 px-2.5 text-right font-bold text-slate-800 w-32">Mensalidade</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200/80">
-                  {(previewProposta.itens || []).map((it: any, i: number) => {
-                    const qtd = it.quantidade || it.qtd || 1;
-                    const preco = it.precoUnitario ?? it.preco ?? 0;
-                    const impl = it.implantacao ?? 0;
-                    const mens = it.mensalidade ?? 0;
-                    const modulos = it.modulosInclusos || (it.modulos ? it.modulos.map((m: any) => m.nome) : []);
-                    return (
-                      <tr key={i} className="hover:bg-slate-50/50">
-                        <td className="py-1.5 px-2.5">
-                          <div className="font-bold text-slate-900 text-[11px] leading-snug">{it.nome}</div>
-                          {modulos.length > 0 ? (
-                            <div className="text-[9.5px] text-slate-500 mt-0.5 leading-tight font-normal">
-                              Módulos: {modulos.join(' • ')}
-                            </div>
-                          ) : it.descricao ? (
-                            <div className="text-[9.5px] text-slate-500 mt-0.5 leading-tight font-normal">
-                              {it.descricao}
-                            </div>
-                          ) : null}
-                        </td>
-                        <td className="py-1.5 px-2.5 text-center text-[10px] text-slate-700 font-normal">{qtd}</td>
-                        <td className="py-1.5 px-2.5 text-right text-[10px] text-slate-800 font-medium">
-                          {formatMoney(preco * qtd)}
-                        </td>
-                        <td className="py-1.5 px-2.5 text-right text-[10px] text-slate-800 font-medium">
-                          {formatMoney(impl * qtd)}
-                        </td>
-                        <td className="py-1.5 px-2.5 text-right text-[10px] font-bold text-[#059669]">
-                          {formatMoney(mens * qtd)}/mês
-                        </td>
+              {(() => {
+                const cob = getPropostaCobrancaInfo(previewProposta.itens);
+                const vMenTotal = getValorMensalidade(previewProposta);
+                const hideMensCol = cob.isOnlyVenda && vMenTotal === 0;
+                return (
+                  <table className="w-full text-[10.5px] border-collapse mb-2">
+                    <thead>
+                      <tr className="border-y border-slate-200 bg-[#f1f5f9] text-left text-[10px] font-bold text-slate-800">
+                        <th className="py-1.5 px-2.5 text-left font-bold text-slate-800">Sistema / Solução</th>
+                        <th className="py-1.5 px-2.5 text-center font-bold text-slate-800 w-14">Qtd</th>
+                        <th className="py-1.5 px-2.5 text-right font-bold text-slate-800 w-24">{cob.labelColuna}</th>
+                        <th className="py-1.5 px-2.5 text-right font-bold text-slate-800 w-28">Implantação</th>
+                        {!hideMensCol && (
+                          <th className="py-1.5 px-2.5 text-right font-bold text-slate-800 w-32">Mensalidade</th>
+                        )}
                       </tr>
-                    );
-                  })}
-                </tbody>
-                <tfoot>
-                  <tr className="border-t-2 border-slate-300 bg-[#f8fafc] font-bold text-[10.5px] text-slate-900">
-                    <td colSpan={2} className="py-1.5 px-2.5 text-right uppercase tracking-wider text-[10px] text-slate-600">
-                      Subtotal da Proposta:
-                    </td>
-                    <td className="py-1.5 px-2.5 text-right font-bold text-slate-900">
-                      {formatMoney(getValorLicenca(previewProposta))}
-                    </td>
-                    <td className="py-1.5 px-2.5 text-right font-bold text-slate-900">
-                      {formatMoney(getValorImplantacao(previewProposta))}
-                    </td>
-                    <td className="py-1.5 px-2.5 text-right font-bold text-[#059669]">
-                      {formatMoney(getValorMensalidade(previewProposta))}/mês
-                    </td>
-                  </tr>
-                  {/* Linhas de Desconto Comercial e Total Líquido */}
-                  {(() => {
-                    const dLicVal = previewProposta.descontoLicencaValor ?? 0;
-                    const dLicPct = previewProposta.descontoLicencaPercentual ?? 0;
-                    const dImpVal = previewProposta.descontoImplantacaoValor ?? (previewProposta.descontoImplantacao ?? 0);
-                    const dImpPct = previewProposta.descontoImplantacaoPercentual ?? 0;
-                    const dMenVal = previewProposta.descontoMensalidadeValor ?? (previewProposta.descontoMensalidade ?? 0);
-                    const dMenPct = previewProposta.descontoMensalidadePercentual ?? 0;
-
-                    // Fallback para propostas anteriores
-                    const legacyVal = previewProposta.descontoValor ?? previewProposta.desconto ?? 0;
-                    const legacyPct = previewProposta.descontoPercentual;
-                    const aplicarEm = previewProposta.descontoAplicarEm || 'investimento';
-
-                    const hasDedicatedDiscount = dLicVal > 0 || dImpVal > 0 || dMenVal > 0;
-                    const hasLegacyDiscount = !hasDedicatedDiscount && legacyVal > 0;
-
-                    if (!hasDedicatedDiscount && !hasLegacyDiscount) return null;
-
-                    const vLic = getValorLicenca(previewProposta);
-                    const vImp = getValorImplantacao(previewProposta);
-                    const vMen = getValorMensalidade(previewProposta);
-                    const vTotalInvestimento = vLic + vImp;
-
-                    const finalLicLiquida = Math.max(0, vLic - dLicVal);
-                    const finalImpLiquida = Math.max(0, vImp - dImpVal);
-                    const finalMenLiquida = Math.max(0, vMen - dMenVal);
-                    const finalInvestimento = hasDedicatedDiscount
-                      ? finalLicLiquida + finalImpLiquida
-                      : (aplicarEm !== 'mensalidade' ? Math.max(0, vTotalInvestimento - legacyVal) : vTotalInvestimento);
-                    const finalMensalidade = dMenVal > 0
-                      ? finalMenLiquida
-                      : (hasLegacyDiscount && aplicarEm === 'mensalidade'
-                          ? Math.max(0, vMen - legacyVal)
-                          : vMen);
-
-                    return (
-                      <>
-                        {dLicVal > 0 && (
-                          <tr className="border-t border-slate-200 bg-amber-50/70 font-semibold text-[10px] text-amber-950">
-                            <td colSpan={2} className="py-1.5 px-2.5 text-right text-amber-900 font-bold">
-                              Desconto Comercial Especial (Licenças de Software) {dLicPct ? `[ -${dLicPct}% ]` : ''}:
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/80">
+                      {(previewProposta.itens || []).map((it: any, i: number) => {
+                        const qtd = it.quantidade || it.qtd || 1;
+                        const preco = it.precoUnitario ?? it.preco ?? 0;
+                        const impl = it.implantacao ?? 0;
+                        const mens = it.mensalidade ?? 0;
+                        const modulos = it.modulosInclusos || (it.modulos ? it.modulos.map((m: any) => m.nome) : []);
+                        return (
+                          <tr key={i} className="hover:bg-slate-50/50">
+                            <td className="py-1.5 px-2.5">
+                              <div className="font-bold text-slate-900 text-[11px] leading-snug">{it.nome}</div>
+                              {modulos.length > 0 ? (
+                                <div className="text-[9.5px] text-slate-500 mt-0.5 leading-tight font-normal">
+                                  Módulos: {modulos.join(' • ')}
+                                </div>
+                              ) : it.descricao ? (
+                                <div className="text-[9.5px] text-slate-500 mt-0.5 leading-tight font-normal">
+                                  {it.descricao}
+                                </div>
+                              ) : null}
                             </td>
-                            <td className="py-1.5 px-2.5 text-right font-extrabold text-amber-800">
-                              - {formatMoney(dLicVal)}
+                            <td className="py-1.5 px-2.5 text-center text-[10px] text-slate-700 font-normal">{qtd}</td>
+                            <td className="py-1.5 px-2.5 text-right text-[10px] text-slate-800 font-medium">
+                              {formatMoney(preco * qtd)}
                             </td>
-                            <td colSpan={2} className="py-1.5 px-2.5 text-right text-[9.5px] text-amber-900 font-medium">
-                              Líquido Licenças: {formatMoney(finalLicLiquida)}
+                            <td className="py-1.5 px-2.5 text-right text-[10px] text-slate-800 font-medium">
+                              {formatMoney(impl * qtd)}
                             </td>
+                            {!hideMensCol && (
+                              <td className="py-1.5 px-2.5 text-right text-[10px] font-bold text-[#059669]">
+                                {it.tipoCobranca === 'venda' && mens === 0 ? '—' : `${formatMoney(mens * qtd)}/mês`}
+                              </td>
+                            )}
                           </tr>
-                        )}
-
-                        {dImpVal > 0 && (
-                          <tr className="border-t border-slate-200 bg-amber-50/70 font-semibold text-[10px] text-amber-950">
-                            <td colSpan={2} className="py-1.5 px-2.5 text-right text-amber-900 font-bold">
-                              Desconto Comercial Especial (Serviços de Implantação) {dImpPct ? `[ -${dImpPct}% ]` : ''}:
-                            </td>
-                            <td className="py-1.5 px-2.5"></td>
-                            <td className="py-1.5 px-2.5 text-right font-extrabold text-amber-800">
-                              - {formatMoney(dImpVal)}
-                            </td>
-                            <td className="py-1.5 px-2.5 text-right text-[9.5px] text-amber-900 font-medium">
-                              Líquido Implantação: {formatMoney(finalImpLiquida)}
-                            </td>
-                          </tr>
-                        )}
-
-                        {dMenVal > 0 && (
-                          <tr className="border-t border-slate-200 bg-amber-50/70 font-semibold text-[10px] text-amber-950">
-                            <td colSpan={2} className="py-1.5 px-2.5 text-right text-amber-900 font-bold">
-                              Desconto Comercial Especial (Mensalidade Recorrente) {dMenPct ? `[ -${dMenPct}% ]` : ''}:
-                            </td>
-                            <td colSpan={2} className="py-1.5 px-2.5 text-right text-[9.5px] text-amber-900 font-medium">
-                              Líquido Mensal: {formatMoney(finalMenLiquida)}/mês
-                            </td>
-                            <td className="py-1.5 px-2.5 text-right font-extrabold text-amber-800">
-                              - {formatMoney(dMenVal)}/mês
-                            </td>
-                          </tr>
-                        )}
-
-                        {hasLegacyDiscount && (
-                          <tr className="border-t border-slate-200 bg-amber-50/70 font-semibold text-[10px] text-amber-950">
-                            <td colSpan={2} className="py-1.5 px-2.5 text-right text-amber-900 font-bold">
-                              Desconto Comercial Especial ({aplicarEm}) {legacyPct ? `[ -${legacyPct}% ]` : ''}:
-                            </td>
-                            <td colSpan={3} className="py-1.5 px-2.5 text-right font-extrabold text-amber-800">
-                              - {formatMoney(legacyVal)} {aplicarEm === 'mensalidade' ? '/mês' : ''}
-                            </td>
-                          </tr>
-                        )}
-
-                        <tr className="border-t-2 border-emerald-600 bg-emerald-50/90 font-bold text-[10.5px] text-emerald-950">
-                          <td colSpan={2} className="py-1.5 px-2.5 text-right uppercase tracking-wider text-[10px] text-emerald-950">
-                            Total Líquido Final:
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t-2 border-slate-300 bg-[#f8fafc] font-bold text-[10.5px] text-slate-900">
+                        <td colSpan={2} className="py-1.5 px-2.5 text-right uppercase tracking-wider text-[10px] text-slate-600">
+                          Subtotal da Proposta:
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-bold text-slate-900">
+                          {formatMoney(getValorLicenca(previewProposta))}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-bold text-slate-900">
+                          {formatMoney(getValorImplantacao(previewProposta))}
+                        </td>
+                        {!hideMensCol && (
+                          <td className="py-1.5 px-2.5 text-right font-bold text-[#059669]">
+                            {formatMoney(vMenTotal)}/mês
                           </td>
-                          <td colSpan={2} className="py-1.5 px-2.5 text-right font-extrabold text-xs text-emerald-800">
-                            Investimento Inicial: {formatMoney(finalInvestimento)}
-                          </td>
-                          <td className="py-1.5 px-2.5 text-right font-extrabold text-xs text-emerald-800">
-                            {formatMoney(finalMensalidade)}/mês
-                          </td>
-                        </tr>
-                      </>
-                    );
-                  })()}
-                </tfoot>
-              </table>
+                        )}
+                      </tr>
+                      {/* Linhas de Desconto Comercial e Total Líquido */}
+                      {(() => {
+                        const dLicVal = previewProposta.descontoLicencaValor ?? 0;
+                        const dLicPct = previewProposta.descontoLicencaPercentual ?? 0;
+                        const dImpVal = previewProposta.descontoImplantacaoValor ?? (previewProposta.descontoImplantacao ?? 0);
+                        const dImpPct = previewProposta.descontoImplantacaoPercentual ?? 0;
+                        const dMenVal = previewProposta.descontoMensalidadeValor ?? (previewProposta.descontoMensalidade ?? 0);
+                        const dMenPct = previewProposta.descontoMensalidadePercentual ?? 0;
+
+                        const legacyVal = previewProposta.descontoValor ?? previewProposta.desconto ?? 0;
+                        const legacyPct = previewProposta.descontoPercentual;
+                        const aplicarEm = previewProposta.descontoAplicarEm || 'investimento';
+
+                        const hasDedicatedDiscount = dLicVal > 0 || dImpVal > 0 || dMenVal > 0;
+                        const hasLegacyDiscount = !hasDedicatedDiscount && legacyVal > 0;
+
+                        const vLic = getValorLicenca(previewProposta);
+                        const vImp = getValorImplantacao(previewProposta);
+                        const vMen = vMenTotal;
+                        const vTotalInvestimento = vLic + vImp;
+
+                        if (!hasDedicatedDiscount && !hasLegacyDiscount) {
+                          if (!hideMensCol) return null;
+                          return (
+                            <tr className="border-t-2 border-emerald-600 bg-emerald-50/90 font-bold text-[10.5px] text-emerald-950">
+                              <td colSpan={2} className="py-1.5 px-2.5 text-right uppercase tracking-wider text-[10px] text-emerald-950">
+                                Total Geral (Venda + Implantação):
+                              </td>
+                              <td colSpan={2} className="py-1.5 px-2.5 text-right font-extrabold text-xs text-emerald-800">
+                                {formatMoney(vTotalInvestimento)}
+                              </td>
+                            </tr>
+                          );
+                        }
+
+                        const finalLicLiquida = Math.max(0, vLic - dLicVal);
+                        const finalImpLiquida = Math.max(0, vImp - dImpVal);
+                        const finalMenLiquida = Math.max(0, vMen - dMenVal);
+                        const finalInvestimento = hasDedicatedDiscount
+                          ? finalLicLiquida + finalImpLiquida
+                          : (aplicarEm !== 'mensalidade' ? Math.max(0, vTotalInvestimento - legacyVal) : vTotalInvestimento);
+                        const finalMensalidade = dMenVal > 0
+                          ? finalMenLiquida
+                          : (hasLegacyDiscount && aplicarEm === 'mensalidade'
+                              ? Math.max(0, vMen - legacyVal)
+                              : vMen);
+
+                        return (
+                          <>
+                            {dLicVal > 0 && (
+                              <tr className="border-t border-slate-200 bg-amber-50/70 font-semibold text-[10px] text-amber-950">
+                                <td colSpan={2} className="py-1.5 px-2.5 text-right text-amber-900 font-bold">
+                                  Desconto Comercial Especial ({cob.labelLongo}) {dLicPct ? `[ -${dLicPct}% ]` : ''}:
+                                </td>
+                                <td className="py-1.5 px-2.5 text-right font-extrabold text-amber-800">
+                                  - {formatMoney(dLicVal)}
+                                </td>
+                                <td colSpan={hideMensCol ? 1 : 2} className="py-1.5 px-2.5 text-right text-[9.5px] text-amber-900 font-medium">
+                                  Líquido {cob.labelBase}: {formatMoney(finalLicLiquida)}
+                                </td>
+                              </tr>
+                            )}
+
+                            {dImpVal > 0 && (
+                              <tr className="border-t border-slate-200 bg-amber-50/70 font-semibold text-[10px] text-amber-950">
+                                <td colSpan={2} className="py-1.5 px-2.5 text-right text-amber-900 font-bold">
+                                  Desconto Comercial Especial (Serviços de Implantação) {dImpPct ? `[ -${dImpPct}% ]` : ''}:
+                                </td>
+                                <td className="py-1.5 px-2.5"></td>
+                                <td className="py-1.5 px-2.5 text-right font-extrabold text-amber-800">
+                                  - {formatMoney(dImpVal)}
+                                </td>
+                                {!hideMensCol && (
+                                  <td className="py-1.5 px-2.5 text-right text-[9.5px] text-amber-900 font-medium">
+                                    Líquido Implantação: {formatMoney(finalImpLiquida)}
+                                  </td>
+                                )}
+                              </tr>
+                            )}
+
+                            {!hideMensCol && dMenVal > 0 && (
+                              <tr className="border-t border-slate-200 bg-amber-50/70 font-semibold text-[10px] text-amber-950">
+                                <td colSpan={2} className="py-1.5 px-2.5 text-right text-amber-900 font-bold">
+                                  Desconto Comercial Especial (Mensalidade Recorrente) {dMenPct ? `[ -${dMenPct}% ]` : ''}:
+                                </td>
+                                <td colSpan={2} className="py-1.5 px-2.5 text-right text-[9.5px] text-amber-900 font-medium">
+                                  Líquido Mensal: {formatMoney(finalMenLiquida)}/mês
+                                </td>
+                                <td className="py-1.5 px-2.5 text-right font-extrabold text-amber-800">
+                                  - {formatMoney(dMenVal)}/mês
+                                </td>
+                              </tr>
+                            )}
+
+                            {hasLegacyDiscount && (
+                              <tr className="border-t border-slate-200 bg-amber-50/70 font-semibold text-[10px] text-amber-950">
+                                <td colSpan={2} className="py-1.5 px-2.5 text-right text-amber-900 font-bold">
+                                  Desconto Comercial Especial ({aplicarEm}) {legacyPct ? `[ -${legacyPct}% ]` : ''}:
+                                </td>
+                                <td colSpan={hideMensCol ? 2 : 3} className="py-1.5 px-2.5 text-right font-extrabold text-amber-800">
+                                  - {formatMoney(legacyVal)} {aplicarEm === 'mensalidade' ? '/mês' : ''}
+                                </td>
+                              </tr>
+                            )}
+
+                            <tr className="border-t-2 border-emerald-600 bg-emerald-50/90 font-bold text-[10.5px] text-emerald-950">
+                              <td colSpan={2} className="py-1.5 px-2.5 text-right uppercase tracking-wider text-[10px] text-emerald-950">
+                                Total Líquido Final:
+                              </td>
+                              <td colSpan={2} className="py-1.5 px-2.5 text-right font-extrabold text-xs text-emerald-800">
+                                {hideMensCol ? `Total (Venda + Implantação): ${formatMoney(finalInvestimento)}` : `Investimento Inicial: ${formatMoney(finalInvestimento)}`}
+                              </td>
+                              {!hideMensCol && (
+                                <td className="py-1.5 px-2.5 text-right font-extrabold text-xs text-emerald-800">
+                                  {formatMoney(finalMensalidade)}/mês
+                                </td>
+                              )}
+                            </tr>
+                          </>
+                        );
+                      })()}
+                    </tfoot>
+                  </table>
+                );
+              })()}
 
               {/* Conditions & Notes side by side */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] mb-2">

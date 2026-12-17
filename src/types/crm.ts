@@ -196,6 +196,8 @@ export interface Deal {
   criadoEm: string;
 }
 
+export type TipoCobranca = 'licenca' | 'venda';
+
 export interface Produto {
   id: string;
   nome: string;
@@ -203,6 +205,7 @@ export interface Produto {
   preco: number;
   implantacao: number;
   mensalidade: number;
+  tipoCobranca?: TipoCobranca;
   categoria?: TipoEstabelecimento;
   tipo?: TipoEstabelecimento;
   icone?: string;
@@ -217,6 +220,7 @@ export interface PropostaItem {
   precoUnitario?: number;
   implantacao: number;
   mensalidade: number;
+  tipoCobranca?: TipoCobranca;
   qtd?: number;
   quantidade?: number;
   tipo?: TipoEstabelecimento;
@@ -230,6 +234,7 @@ export type ItemProposta = {
   nome: string;
   descricao?: string;
   tipo?: TipoEstabelecimento;
+  tipoCobranca?: TipoCobranca;
   quantidade: number;
   precoUnitario: number;
   implantacao: number;

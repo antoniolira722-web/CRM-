@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useCrm } from '../context/CrmContext';
+import { CurrencyInput } from './CurrencyInput';
 import { Lead, LeadStage, TipoEstabelecimento, Filial } from '../types/crm';
 import {
   UserPlus,
@@ -693,34 +694,25 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-zinc-950 border border-zinc-800">
                 <div>
                   <label className="block text-zinc-400 font-semibold mb-1">Licença Estimada (R$)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="100"
+                  <CurrencyInput
                     value={valorEstimado}
-                    onChange={e => setValorEstimado(parseFloat(e.target.value) || 0)}
+                    onChange={setValorEstimado}
                     className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
                   />
                 </div>
                 <div>
                   <label className="block text-zinc-400 font-semibold mb-1">Implantação (R$)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="100"
+                  <CurrencyInput
                     value={valorImplantacao}
-                    onChange={e => setValorImplantacao(parseFloat(e.target.value) || 0)}
+                    onChange={setValorImplantacao}
                     className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
                   />
                 </div>
                 <div>
                   <label className="block text-zinc-400 font-semibold mb-1">Mensalidade (R$)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="10"
+                  <CurrencyInput
                     value={valorMensalidade}
-                    onChange={e => setValorMensalidade(parseFloat(e.target.value) || 0)}
+                    onChange={setValorMensalidade}
                     className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
                   />
                 </div>

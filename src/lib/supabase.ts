@@ -155,8 +155,8 @@ export async function pushAllDataToSupabase(payload: {
         preco: p.preco || 0,
         implantacao: p.implantacao || 0,
         mensalidade: p.mensalidade || 0,
-        categoria: p.categoria || 'posto',
-        icone: p.icone || 'CashRegister',
+        categoria: p.tipo || p.categoria || 'posto',
+        icone: p.tipoCobranca === 'venda' ? 'Venda' : (p.icone && p.icone !== 'Venda' ? p.icone : 'CashRegister'),
         modulos: p.modulos || []
       }));
       await client.from('crm_produtos').upsert(prodRows);
@@ -420,6 +420,8 @@ export async function pullAllDataFromSupabase(): Promise<{
         implantacao: Number(p.implantacao) || 0,
         mensalidade: Number(p.mensalidade) || 0,
         categoria: p.categoria,
+        tipo: p.categoria || 'posto',
+        tipoCobranca: p.icone === 'Venda' ? 'venda' : 'licenca',
         icone: p.icone,
         modulos: p.modulos || []
       }));

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useCrm } from '../context/CrmContext';
-import { Produto, TipoEstabelecimento, ModuloProduto } from '../types/crm';
+import { Produto, TipoEstabelecimento, TipoCobranca, ModuloProduto } from '../types/crm';
+import { CurrencyInput } from './CurrencyInput';
 import {
   Package,
   Plus,
@@ -25,6 +26,7 @@ export const ProdutosView: React.FC = () => {
   // Form State
   const [nome, setNome] = useState('');
   const [tipo, setTipo] = useState<TipoEstabelecimento>('posto');
+  const [tipoCobranca, setTipoCobranca] = useState<TipoCobranca>('licenca');
   const [preco, setPreco] = useState<number>(0);
   const [implantacao, setImplantacao] = useState<number>(0);
   const [mensalidade, setMensalidade] = useState<number>(0);
@@ -43,6 +45,7 @@ export const ProdutosView: React.FC = () => {
     setEditingProduto(null);
     setNome('');
     setTipo('posto');
+    setTipoCobranca('licenca');
     setPreco(0);
     setImplantacao(0);
     setMensalidade(0);
@@ -56,7 +59,8 @@ export const ProdutosView: React.FC = () => {
   const openEditModal = (p: Produto) => {
     setEditingProduto(p);
     setNome(p.nome);
-    setTipo(p.tipo);
+    setTipo(p.tipo || p.categoria || 'posto');
+    setTipoCobranca(p.tipoCobranca || 'licenca');
     setPreco(p.preco);
     setImplantacao(p.implantacao);
     setMensalidade(p.mensalidade);
@@ -88,13 +92,17 @@ export const ProdutosView: React.FC = () => {
       return;
     }
 
+    const mensalidadeFinal = tipoCobranca === 'venda' ? 0 : (Number(mensalidade) || 0);
+
     if (editingProduto) {
       updateProduto(editingProduto.id, {
         nome: nome.trim(),
         tipo,
+        categoria: tipo,
+        tipoCobranca,
         preco: Number(preco) || 0,
         implantacao: Number(implantacao) || 0,
-        mensalidade: Number(mensalidade) || 0,
+        mensalidade: mensalidadeFinal,
         descricao: descricao.trim(),
         modulos
       });
@@ -102,9 +110,11 @@ export const ProdutosView: React.FC = () => {
       addProduto({
         nome: nome.trim(),
         tipo,
+        categoria: tipo,
+        tipoCobranca,
         preco: Number(preco) || 0,
         implantacao: Number(implantacao) || 0,
-        mensalidade: Number(mensalidade) || 0,
+        mensalidade: mensalidadeFinal,
         descricao: descricao.trim(),
         modulos
       });
@@ -152,12 +162,19 @@ export const ProdutosView: React.FC = () => {
           >
             <div>
               <div className="flex items-start justify-between gap-2 mb-2">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-950 border border-zinc-800 text-zinc-300">
-                  {p.tipo === 'posto' && <Fuel className="w-3 h-3 text-amber-400" />}
-                  {p.tipo === 'conveniencia' && <Store className="w-3 h-3 text-purple-400" />}
-                  {p.tipo === 'ambos' && <Building className="w-3 h-3 text-blue-400" />}
-                  <span>{p.tipo === 'posto' ? 'Posto' : p.tipo === 'conveniencia' ? 'Conveniência' : 'Integrado'}</span>
-                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-950 border border-zinc-800 text-zinc-300">
+                    {p.tipo === 'posto' && <Fuel className="w-3 h-3 text-amber-400" />}
+                    {p.tipo === 'conveniencia' && <Store className="w-3 h-3 text-purple-400" />}
+                    {p.tipo === 'ambos' && <Building className="w-3 h-3 text-blue-400" />}
+                    <span>{p.tipo === 'posto' ? 'Posto' : p.tipo === 'conveniencia' ? 'Conveniência' : 'Integrado'}</span>
+                  </span>
+                  {p.tipoCobranca === 'venda' && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 border border-sky-400/40 text-sky-300">
+                      Venda + Implantação
+                    </span>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-1">
                   <button
@@ -206,20 +223,33 @@ export const ProdutosView: React.FC = () => {
             </div>
 
             {/* Pricing details */}
-            <div className="mt-4 pt-3 border-t border-zinc-800 grid grid-cols-3 gap-2 text-center bg-zinc-950 p-2.5 rounded-lg">
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Licença</span>
-                <strong className="text-xs text-emerald-400 font-bold">{formatMoney(p.preco)}</strong>
+            {p.tipoCobranca === 'venda' ? (
+              <div className="mt-4 pt-3 border-t border-zinc-800 grid grid-cols-2 gap-2 text-center bg-zinc-950 p-2.5 rounded-lg">
+                <div>
+                  <span className="text-[10px] text-zinc-400 block">Venda</span>
+                  <strong className="text-xs text-emerald-400 font-bold">{formatMoney(p.preco)}</strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-zinc-400 block">Implantação</span>
+                  <strong className="text-xs text-zinc-200">{formatMoney(p.implantacao)}</strong>
+                </div>
               </div>
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Implantação</span>
-                <strong className="text-xs text-zinc-200">{formatMoney(p.implantacao)}</strong>
+            ) : (
+              <div className="mt-4 pt-3 border-t border-zinc-800 grid grid-cols-3 gap-2 text-center bg-zinc-950 p-2.5 rounded-lg">
+                <div>
+                  <span className="text-[10px] text-zinc-400 block">Licença</span>
+                  <strong className="text-xs text-emerald-400 font-bold">{formatMoney(p.preco)}</strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-zinc-400 block">Implantação</span>
+                  <strong className="text-xs text-zinc-200">{formatMoney(p.implantacao)}</strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-zinc-400 block">Mensalidade</span>
+                  <strong className="text-xs text-[#3ecf8e] font-bold">{formatMoney(p.mensalidade)}</strong>
+                </div>
               </div>
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Mensalidade</span>
-                <strong className="text-xs text-[#3ecf8e] font-bold">{formatMoney(p.mensalidade)}</strong>
-              </div>
-            </div>
+            )}
           </div>
         ))}
       </div>
@@ -280,41 +310,72 @@ export const ProdutosView: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-3 p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+              {/* Modalidade Comercial */}
+              <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 space-y-3">
                 <div>
-                  <label className="block text-zinc-400 font-semibold mb-1">Licença (R$)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="50"
-                    value={preco}
-                    onChange={e => setPreco(parseFloat(e.target.value) || 0)}
-                    className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
-                  />
+                  <label className="block text-zinc-400 font-semibold mb-1.5">Modalidade Comercial</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTipoCobranca('licenca')}
+                      className={`px-3 py-2 rounded-lg border text-left transition-all cursor-pointer ${
+                        tipoCobranca === 'licenca'
+                          ? 'bg-[#3ecf8e]/15 border-[#3ecf8e] text-white font-semibold'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      <div className="text-xs font-bold">Licença + Implantação + Mensalidade</div>
+                      <div className="text-[10px] opacity-80">Para sistemas com licenciamento e recorrência</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTipoCobranca('venda');
+                        setMensalidade(0);
+                      }}
+                      className={`px-3 py-2 rounded-lg border text-left transition-all cursor-pointer ${
+                        tipoCobranca === 'venda'
+                          ? 'bg-[#3ecf8e]/15 border-[#3ecf8e] text-white font-semibold'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      <div className="text-xs font-bold">Venda + Implantação (sem licença)</div>
+                      <div className="text-[10px] opacity-80">Para venda direta de pacote ou equipamentos</div>
+                    </button>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-zinc-400 font-semibold mb-1">Implantação (R$)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="50"
-                    value={implantacao}
-                    onChange={e => setImplantacao(parseFloat(e.target.value) || 0)}
-                    className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
-                  />
-                </div>
+                <div className={`grid gap-3 ${tipoCobranca === 'venda' ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                  <div>
+                    <label className="block text-zinc-400 font-semibold mb-1">
+                      {tipoCobranca === 'venda' ? 'Valor de Venda (R$)' : 'Licença (R$)'}
+                    </label>
+                    <CurrencyInput
+                      value={preco}
+                      onChange={setPreco}
+                      className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
+                    />
+                  </div>
 
-                <div>
-                  <label className="block text-zinc-400 font-semibold mb-1">Mensalidade (R$)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="10"
-                    value={mensalidade}
-                    onChange={e => setMensalidade(parseFloat(e.target.value) || 0)}
-                    className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
-                  />
+                  <div>
+                    <label className="block text-zinc-400 font-semibold mb-1">Implantação (R$)</label>
+                    <CurrencyInput
+                      value={implantacao}
+                      onChange={setImplantacao}
+                      className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
+                    />
+                  </div>
+
+                  {tipoCobranca !== 'venda' && (
+                    <div>
+                      <label className="block text-zinc-400 font-semibold mb-1">Mensalidade (R$)</label>
+                      <CurrencyInput
+                        value={mensalidade}
+                        onChange={setMensalidade}
+                        className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 
