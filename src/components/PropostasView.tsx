@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { CnpjSearchInput } from './CnpjSearchInput';
 import { CnpjData } from '../lib/cnpj';
+import { downloadProposalPdf, printProposalDocument } from '../lib/proposalPdf';
 
 interface Props {
   onOpenEmailModal: (toEmail: string, toName: string, subject: string, message: string) => void;
@@ -63,7 +64,6 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
     'Inclusos atualizações legais, suporte técnico remoto em horário comercial e plantão emergencial para bombas/PDV.'
   );
   const [status, setStatus] = useState<StatusProposta>('enviada');
-  const [isPrinting, setIsPrinting] = useState(false);
 
   // Estados de Desconto Comercial Separados (Licença, Implantação e Mensalidade)
   const [descontoLicencaPercentual, setDescontoLicencaPercentual] = useState<number>(0);
@@ -190,18 +190,6 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
     }
   };
 
-  // Monitora disparos de impressão nativos (Ctrl+P / Menu) para ocultar a barra de botões
-  useEffect(() => {
-    const onBeforePrint = () => setIsPrinting(true);
-    const onAfterPrint = () => setIsPrinting(false);
-    window.addEventListener('beforeprint', onBeforePrint);
-    window.addEventListener('afterprint', onAfterPrint);
-    return () => {
-      window.removeEventListener('beforeprint', onBeforePrint);
-      window.removeEventListener('afterprint', onAfterPrint);
-    };
-  }, []);
-
   // Fechar modal de visualização de proposta ao pressionar a tecla ESC
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -257,11 +245,11 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
     return {
       isOnlyVenda,
       isMixed,
-      labelCurto: isOnlyVenda ? 'Venda' : isMixed ? 'Venda/Lic' : 'Lic',
-      labelColuna: isOnlyVenda ? 'Venda' : isMixed ? 'Venda / Licença' : 'Licença',
-      labelLongo: isOnlyVenda ? 'Valor de Venda' : isMixed ? 'Venda / Licenças' : 'Licenças de Software',
-      labelDesconto: isOnlyVenda ? 'Desconto na Venda' : isMixed ? 'Desconto Venda / Licença' : 'Desconto da Licença',
-      labelBase: isOnlyVenda ? 'Venda' : isMixed ? 'Venda / Licenças' : 'Licenças',
+      labelCurto: isOnlyVenda ? 'Valor' : isMixed ? 'Valor/Lic' : 'Lic',
+      labelColuna: isOnlyVenda ? 'Valor' : isMixed ? 'Valor / Licença' : 'Licença',
+      labelLongo: isOnlyVenda ? 'Valor' : isMixed ? 'Valor / Licenças' : 'Licenças de Software',
+      labelDesconto: isOnlyVenda ? 'Desconto no Valor' : isMixed ? 'Desconto Valor / Licença' : 'Desconto da Licença',
+      labelBase: isOnlyVenda ? 'Valor' : isMixed ? 'Valor / Licenças' : 'Licenças',
     };
   };
 
@@ -593,87 +581,32 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
   };
 
   const handleDownloadPdf = async () => {
-    if (!previewProposta) return;
-    const element = document.getElementById('proposta-documento-folha');
-    if (!element) {
-      addToast('Elemento da proposta não localizado.', 'error');
-      return;
-    }
-
+    if (!previewProposta || isGeneratingPdf) return;
     try {
       setIsGeneratingPdf(true);
-      addToast('Gerando documento PDF formatado em página única...', 'info');
-
-      const element = document.getElementById('proposta-documento-folha');
-      if (!element) {
-        throw new Error('Elemento da proposta não encontrado');
-      }
-
-      // Ativa modo de renderização compacta de alta precisão A4
-      element.classList.add('pdf-rendering-mode');
-
-      const html2pdfModule: any = await import('html2pdf.js');
-      const html2pdf = html2pdfModule.default || html2pdfModule;
-
-      const nomeCliente = (previewProposta.clienteEmpresa || previewProposta.empresa || 'Cliente')
-        .replace(/[^a-zA-Z0-9_-]/g, '_');
-      const numProp = (previewProposta.numero || 'PROP').replace(/[^a-zA-Z0-9_-]/g, '_');
-      const filename = `Proposta_${numProp}_${nomeCliente}.pdf`;
-
-      const opt = {
-        margin: [4, 6, 4, 6],
-        filename,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: {
-          scale: 2,
-          useCORS: true,
-          backgroundColor: '#ffffff',
-          logging: false,
-          scrollY: 0,
-          scrollX: 0,
-          windowWidth: 794
-        },
-        jsPDF: {
-          unit: 'mm',
-          format: 'a4',
-          orientation: 'portrait',
-          compress: true
-        },
-        pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
-      };
-
-      await html2pdf().set(opt).from(element).save();
-      addToast('PDF baixado com sucesso em página única!', 'success');
+      await downloadProposalPdf(previewProposta, empresa);
+      addToast('PDF baixado com sucesso!', 'success');
     } catch (err: any) {
       console.error('Erro ao gerar PDF:', err);
-      addToast('Não foi possível gerar PDF diretamente. Tentando modo impressão...', 'info');
-      handleImprimir();
+      addToast('Erro ao gerar o PDF. Tente usar o botão Imprimir.', 'error');
     } finally {
-      const element = document.getElementById('proposta-documento-folha');
-      if (element) {
-        element.classList.remove('pdf-rendering-mode');
-      }
       setIsGeneratingPdf(false);
     }
   };
 
-  const handleImprimir = () => {
+  const handleImprimir = async () => {
     if (!previewProposta) return;
-    setIsPrinting(true);
-    setTimeout(() => {
-      window.print();
-      setTimeout(() => {
-        setIsPrinting(false);
-      }, 600);
-    }, 80);
+    try {
+      await printProposalDocument(previewProposta, empresa);
+    } catch (err: any) {
+      console.error('Erro ao abrir impressão:', err);
+      addToast('Não foi possível abrir a impressão. Use o botão Baixar PDF.', 'error');
+    }
   };
 
   return (
     <div className="space-y-4">
-      {/* Header and Table (strictly removed when printing proposal) */}
-      {!isPrinting && (
-        <>
-          {/* Header */}
+      {/* Header */}
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-zinc-900 border border-zinc-800 p-3.5 rounded-xl no-print print:hidden">
             <div>
               <h3 className="text-sm font-bold text-zinc-100 flex items-center gap-2">
@@ -887,8 +820,6 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
           </table>
         </div>
       </div>
-      </>
-      )}
 
       {/* Modal: Criar / Editar Proposta */}
       {isModalOpen && (
@@ -1055,7 +986,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                     <option value="">+ Adicionar do Catálogo FERA</option>
                     {produtos.map(p => (
                       <option key={p.id} value={p.id}>
-                        {p.nome} — {p.tipoCobranca === 'venda' ? 'Venda' : 'Lic'}: {formatMoney(p.preco)}
+                        {p.nome} — {p.tipoCobranca === 'venda' ? 'Valor' : 'Lic'}: {formatMoney(p.preco)}
                       </option>
                     ))}
                   </select>
@@ -1082,7 +1013,7 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                             )}
                           </div>
                           <div className="text-[10px] text-zinc-400 mt-0.5">
-                            {item.tipoCobranca === 'venda' ? 'Venda' : 'Licença'}: {formatMoney(item.precoUnitario)} • Implantação:{' '}
+                            {item.tipoCobranca === 'venda' ? 'Valor' : 'Licença'}: {formatMoney(item.precoUnitario)} • Implantação:{' '}
                             {formatMoney(item.implantacao)}
                             {!(item.tipoCobranca === 'venda' && item.mensalidade === 0) && (
                               <>
@@ -1557,65 +1488,63 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
             className="bg-white text-slate-900 rounded-2xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden print-modal-container relative cursor-default"
           >
             {/* Top Bar for Screen Preview (Excluded from PDF & Print) */}
-            {!isPrinting && (
-              <div
-                id="proposta-modal-topbar"
-                className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 border-b border-slate-200 bg-slate-50 no-print print:hidden print:!hidden print-modal-header"
-              >
-                <div>
-                  <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-emerald-600" />
-                    <span>Proposta Comercial {previewProposta.numero}</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 font-medium">
-                    {previewProposta.clienteEmpresa || previewProposta.empresa}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleDownloadPdf}
-                    disabled={isGeneratingPdf}
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#3ecf8e] hover:bg-[#34b27b] text-black text-xs font-bold transition-all shadow-sm active:scale-95 disabled:opacity-60 cursor-pointer"
-                    title="Baixar arquivo PDF limpo e formatado no seu computador"
-                  >
-                    {isGeneratingPdf ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Gerando PDF...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Download className="w-4 h-4" />
-                        <span>Baixar PDF</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleImprimir}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
-                    title="Imprimir documento"
-                  >
-                    <Printer className="w-4 h-4" />
-                    <span>Imprimir</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setPreviewProposta(null);
-                    }}
-                    className="flex items-center justify-center w-8 h-8 rounded-lg bg-slate-200 hover:bg-red-500 hover:text-white text-slate-700 transition-all cursor-pointer active:scale-95 shadow-xs"
-                    title="Fechar visualização (Esc)"
-                    aria-label="Fechar"
-                  >
-                    <X className="w-5 h-5 stroke-[2.5]" />
-                  </button>
-                </div>
+            <div
+              id="proposta-modal-topbar"
+              className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 border-b border-slate-200 bg-slate-50 no-print print:hidden print:!hidden print-modal-header"
+            >
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-emerald-600" />
+                  <span>Proposta Comercial {previewProposta.numero}</span>
+                </h3>
+                <p className="text-xs text-slate-500 font-medium">
+                  {previewProposta.clienteEmpresa || previewProposta.empresa}
+                </p>
               </div>
-            )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={isGeneratingPdf}
+                  className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#3ecf8e] hover:bg-[#34b27b] text-black text-xs font-bold transition-all shadow-sm active:scale-95 disabled:opacity-60 cursor-pointer"
+                  title="Baixar arquivo PDF limpo e formatado no seu computador"
+                >
+                  {isGeneratingPdf ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Gerando PDF...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4" />
+                      <span>Baixar PDF</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleImprimir}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
+                  title="Imprimir documento"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Imprimir</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setPreviewProposta(null);
+                  }}
+                  className="flex items-center justify-center w-8 h-8 rounded-lg bg-slate-200 hover:bg-red-500 hover:text-white text-slate-700 transition-all cursor-pointer active:scale-95 shadow-xs"
+                  title="Fechar visualização (Esc)"
+                  aria-label="Fechar"
+                >
+                  <X className="w-5 h-5 stroke-[2.5]" />
+                </button>
+              </div>
+            </div>
 
             {/* Document Body (Clean Printable Area - Pure White) */}
             <div
@@ -1632,7 +1561,11 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                     {empresa.razaoSocial || 'FERA SISTEMA DO BRASIL'}
                   </p>
                   <p className="text-[10px] text-slate-500 mt-0.5">
-                    CNPJ: {empresa.cnpj || '08.323.625/0001-04'} • {empresa.telefone || '—'} • {empresa.email || '—'}
+                    {[
+                      `CNPJ: ${empresa.cnpj || '08.323.625/0001-04'}`,
+                      empresa.telefone?.trim(),
+                      empresa.email?.trim()
+                    ].filter(Boolean).join(' • ')}
                   </p>
                 </div>
                 <div className="text-right">

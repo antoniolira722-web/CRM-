@@ -276,7 +276,7 @@ export const ProdutosView: React.FC = () => {
             {p.tipoCobranca === 'venda' ? (
               <div className="mt-4 pt-3 border-t border-zinc-800 grid grid-cols-2 gap-2 text-center bg-zinc-950 p-2.5 rounded-lg">
                 <div>
-                  <span className="text-[10px] text-zinc-400 block">Venda</span>
+                  <span className="text-[10px] text-zinc-400 block">Valor</span>
                   <strong className="text-xs text-emerald-400 font-bold">{formatMoney(p.preco)}</strong>
                 </div>
                 <div>
@@ -398,7 +398,7 @@ export const ProdutosView: React.FC = () => {
                 <div className={`grid gap-3 ${tipoCobranca === 'venda' ? 'grid-cols-2' : 'grid-cols-3'}`}>
                   <div>
                     <label className="block text-zinc-400 font-semibold mb-1">
-                      {tipoCobranca === 'venda' ? 'Valor de Venda (R$)' : 'Licença (R$)'}
+                      {tipoCobranca === 'venda' ? 'Valor' : 'Licença (R$)'}
                     </label>
                     <CurrencyInput
                       value={preco}
@@ -447,13 +447,13 @@ export const ProdutosView: React.FC = () => {
                         onClick={() => {
                           setPreco(totalModulos);
                           addToast(
-                            `Valor ${tipoCobranca === 'venda' ? 'de Venda' : 'da Licença'} atualizado para ${formatMoney(totalModulos)}.`,
+                            `${tipoCobranca === 'venda' ? 'Valor' : 'Valor da Licença'} atualizado para ${formatMoney(totalModulos)}.`,
                             'success'
                           );
                         }}
                         className="px-2 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[10px] font-semibold transition-colors cursor-pointer"
                       >
-                        Aplicar no {tipoCobranca === 'venda' ? 'Valor de Venda' : 'Valor da Licença'}
+                        Aplicar no {tipoCobranca === 'venda' ? 'Valor' : 'Valor da Licença'}
                       </button>
                     </div>
                   )}
