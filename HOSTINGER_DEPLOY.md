@@ -33,23 +33,26 @@ Ideal para planos **Single, Premium ou Business** (sem precisar configurar Node.
 
 ---
 
-## Opção 2 — Hostinger Node.js Web App (Deploy via GitHub)
+## Opção 2 — Hostinger Node.js Web App (Deploy via GitHub — Recomendado)
 
-Ideal se você tem plano **Hostinger com suporte a Node.js (Business / Cloud)** e quer rodar o backend Express completo.
+Ideal para planos Hostinger com suporte a **Aplicativo Web Node.js** (como Unlimited / Business / Cloud).
 
-1. **Envie este projeto para um repositório no GitHub**.
-2. No **hPanel da Hostinger**:
-   - Acesse **Sites → Adicionar Site → Aplicativo Web Node.js** (ou **Deploy via Git**).
-   - Conecte sua conta do GitHub e selecione o repositório.
-   - Configure:
-     - **Versão do Node.js:** `20.x` ou `22.x`
-     - **Comando de Build:** `npm run build`
-     - **Comando de Inicialização (Start):** `npm start`
-     - **Variáveis de Ambiente:**
-       - `NODE_ENV=production`
-       - `VITE_SUPABASE_URL` (se usar Supabase)
-       - `VITE_SUPABASE_ANON_KEY` (se usar Supabase)
-3. Clique em **Deploy**. O servidor detecta automaticamente a porta `process.env.PORT` fornecida pela Hostinger.
+1. **Envie este projeto atualizado para o seu repositório no GitHub**.
+2. No **hPanel da Hostinger**, deixe as **Configurações de compilação e saída** exatamente assim:
+   - **Configuração predefinida:** `Expresso` (Express)
+   - **Versão do node:** `22.x`
+   - **Tempo de execução:** `Node.js`
+   - **Diretório raiz:** `./`
+   - **Gerenciador de pacotes:** `npm`
+   - **Arquivo de entrada:** `server.js`
+   - **Comando de compilação (Build):** `npm run build` *(se o campo aparecer no painel)*
+3. **Variáveis de ambiente (opcional, mas recomendado para persistência em nuvem):**
+   - `NODE_ENV` = `production`
+   - `VITE_SUPABASE_URL` = URL do seu projeto Supabase
+   - `VITE_SUPABASE_ANON_KEY` = Anon Key do seu projeto Supabase
+4. Clique em **Implantar (Deploy)**. O arquivo `server.js` na raiz inicia automaticamente o servidor compilado na porta fornecida pela Hostinger (`process.env.PORT`).
+
+> **Importante:** Como cada novo deploy no Node.js Web App pode reiniciar os arquivos locais do container, conecte o **Supabase** (no botão Supabase dentro do CRM ou via variáveis de ambiente) para garantir que seus leads, clientes e propostas nunca sejam perdidos entre atualizações.
 
 ---
 
