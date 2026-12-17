@@ -130,18 +130,23 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Theme state
   const [theme, setThemeState] = useState<ThemeId>(() => {
     try {
-      const saved = localStorage.getItem('crm_theme_fera_v1');
-      if (saved && ['ocean', 'emerald', 'amber', 'indigo', 'slate', 'light'].includes(saved)) {
+      const saved = localStorage.getItem('crm_theme_fera_v2');
+      const validThemes: ThemeId[] = [
+        'ocean', 'emerald', 'amber', 'indigo', 'slate', 'crimson',
+        'gold', 'violet', 'rose', 'teal', 'coffee', 'midnight',
+        'light', 'light-emerald', 'light-warm'
+      ];
+      if (saved && validThemes.includes(saved as ThemeId)) {
         return saved as ThemeId;
       }
     } catch {}
-    return 'ocean'; // Novo tema padrão moderno: Azul Petróleo Linx/TOTVS
+    return 'ocean'; // Tema padrão: Azul Marinho #002446
   });
 
   const setTheme = (newTheme: ThemeId) => {
     setThemeState(newTheme);
     try {
-      localStorage.setItem('crm_theme_fera_v1', newTheme);
+      localStorage.setItem('crm_theme_fera_v2', newTheme);
       document.documentElement.setAttribute('data-theme', newTheme);
     } catch {}
   };

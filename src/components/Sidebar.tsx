@@ -134,9 +134,9 @@ export const Sidebar: React.FC<Props> = ({
           isOpenMobile ? 'translate-x-0' : '-translate-x-full'
         }`}
         style={{
-          backgroundColor: '#0d213e',
-          backgroundImage: 'linear-gradient(180deg, #102a4e 0%, #0d213e 50%, #08172c 100%)',
-          borderRight: '1px solid #1c3860'
+          backgroundColor: '#002446',
+          backgroundImage: 'linear-gradient(180deg, #002a52 0%, #002446 55%, #001b36 100%)',
+          borderRight: '1px solid #0e3f6e'
         }}
       >
         {/* Header Branding (Clique para abrir Empresa & Logomarca) */}
@@ -144,10 +144,10 @@ export const Sidebar: React.FC<Props> = ({
           id="btn-sidebar-empresa-header"
           type="button"
           onClick={() => handleNav('empresa')}
-          className="w-full text-left flex items-center gap-3 px-4 py-4 border-b border-[#1c3860] bg-[#0b1b36]/90 hover:bg-[#132c52] transition-colors group cursor-pointer"
+          className="w-full text-left flex items-center gap-3 px-4 py-4 border-b border-[#0e3f6e] bg-[#001d3a]/90 hover:bg-[#053563] transition-colors group cursor-pointer"
           title="Clique para abrir: Dados da Empresa, Logomarca e Usuários"
         >
-          <div className="w-10 h-10 rounded-xl bg-blue-500/25 border border-blue-400/50 flex items-center justify-center text-white shrink-0 overflow-hidden shadow-sm group-hover:border-white transition-colors">
+          <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-white shrink-0 overflow-hidden shadow-sm group-hover:border-white transition-colors">
             {empresa.logo ? (
               <img src={empresa.logo} alt="Logo" className="w-8 h-8 object-contain" />
             ) : (
@@ -165,14 +165,14 @@ export const Sidebar: React.FC<Props> = ({
         </button>
 
         {/* Supabase Status Pill */}
-        <div className="p-3 border-b border-[#1c3860] bg-[#0a1830]/70">
+        <div className="p-3 border-b border-[#0e3f6e] bg-[#001a34]/75">
           <button
             id="btn-sidebar-supabase-status"
             onClick={onOpenSupabase}
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
               supabaseConfig.enabled && supabaseConfig.url
-                ? 'bg-blue-600/25 border-blue-400/60 text-white hover:bg-blue-600/35'
-                : 'bg-[#0b1c36] border-[#1c3860] text-blue-100 hover:border-blue-400/60 hover:text-white'
+                ? 'bg-[#083b6e]/80 border-sky-400/50 text-white hover:bg-[#0b4884]'
+                : 'bg-[#001c38] border-[#0e3f6e] text-blue-100 hover:border-sky-400/60 hover:text-white'
             }`}
           >
             <div className="flex items-center gap-2 truncate">
@@ -237,13 +237,13 @@ export const Sidebar: React.FC<Props> = ({
         </nav>
 
         {/* Footer info & quick buttons */}
-        <div className="p-3 border-t border-[#1c3860] bg-[#08172c] space-y-2">
+        <div className="p-3 border-t border-[#0e3f6e] bg-[#001b36] space-y-2">
           {currentUser && (
             <div className="flex items-center justify-between px-2 py-1 text-xs text-blue-200">
               <span className="truncate text-white">
                 Logado: <strong className="text-white font-bold">{currentUser.nome || currentUser.user}</strong>
               </span>
-              <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-blue-900/80 text-white border border-blue-700/60">
+              <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-[#063563] text-white border border-[#144c82]">
                 {currentUser.role}
               </span>
             </div>
@@ -253,13 +253,13 @@ export const Sidebar: React.FC<Props> = ({
             id="btn-sidebar-backup-principal"
             type="button"
             onClick={() => onOpenBackup('backup')}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[#0d213e] hover:bg-[#132c52] border border-[#1c3860] hover:border-blue-400/80 text-xs font-semibold text-white transition-all shadow-sm group cursor-pointer"
+            className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[#002446] hover:bg-[#053563] border border-[#0e3f6e] hover:border-sky-400/80 text-xs font-semibold text-white transition-all shadow-sm group cursor-pointer"
           >
             <div className="flex items-center gap-2">
               <HardDrive className="w-4 h-4 text-cyan-300 group-hover:scale-110 transition-transform" />
               <span className="text-white">Backup & Exportar</span>
             </div>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-950 text-cyan-300 border border-blue-800 font-mono font-bold">
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#001a34] text-cyan-300 border border-[#0e3f6e] font-mono font-bold">
               JSON / CSV
             </span>
           </button>
@@ -270,7 +270,7 @@ export const Sidebar: React.FC<Props> = ({
               type="button"
               onClick={() => onOpenBackup('backup')}
               title="Backup Completo JSON"
-              className="p-2 rounded-lg bg-[#0d213e] hover:bg-[#132c52] border border-[#1c3860] text-white hover:text-cyan-300 flex items-center justify-center transition-colors cursor-pointer"
+              className="p-2 rounded-lg bg-[#002446] hover:bg-[#053563] border border-[#0e3f6e] text-white hover:text-cyan-300 flex items-center justify-center transition-colors cursor-pointer"
             >
               <Download className="w-4 h-4 text-white" />
             </button>
@@ -280,7 +280,7 @@ export const Sidebar: React.FC<Props> = ({
               type="button"
               onClick={() => onOpenBackup('planilhas')}
               title="Exportar Planilhas Excel (CSV)"
-              className="p-2 rounded-lg bg-[#0d213e] hover:bg-[#132c52] border border-[#1c3860] text-white hover:text-cyan-300 flex items-center justify-center transition-colors cursor-pointer"
+              className="p-2 rounded-lg bg-[#002446] hover:bg-[#053563] border border-[#0e3f6e] text-white hover:text-cyan-300 flex items-center justify-center transition-colors cursor-pointer"
             >
               <FileSpreadsheet className="w-4 h-4 text-white" />
             </button>
@@ -290,12 +290,12 @@ export const Sidebar: React.FC<Props> = ({
               type="button"
               onClick={onOpenTheme}
               title={`Personalizar Cores do Layout (${activeThemeOption?.name || 'Tema'})`}
-              className="p-2 rounded-lg bg-[#0d213e] hover:bg-[#132c52] border border-[#1c3860] text-white hover:text-cyan-300 flex items-center justify-center transition-colors cursor-pointer relative"
+              className="p-2 rounded-lg bg-[#002446] hover:bg-[#053563] border border-[#0e3f6e] text-white hover:text-cyan-300 flex items-center justify-center transition-colors cursor-pointer relative"
             >
               <Palette className="w-4 h-4 text-white" />
               <span
                 className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full border border-black/50"
-                style={{ backgroundColor: activeThemeOption?.primaryColor || '#2563eb' }}
+                style={{ backgroundColor: activeThemeOption?.primaryColor || '#1d75d8' }}
               />
             </button>
 
@@ -304,7 +304,7 @@ export const Sidebar: React.FC<Props> = ({
               type="button"
               onClick={onOpenUsers}
               title="Gerenciar Usuários & Senhas"
-              className="p-2 rounded-lg bg-[#0d213e] hover:bg-[#132c52] border border-[#1c3860] text-white hover:text-cyan-300 flex items-center justify-center transition-colors cursor-pointer"
+              className="p-2 rounded-lg bg-[#002446] hover:bg-[#053563] border border-[#0e3f6e] text-white hover:text-cyan-300 flex items-center justify-center transition-colors cursor-pointer"
             >
               <Users className="w-4 h-4 text-white" />
             </button>
@@ -314,7 +314,7 @@ export const Sidebar: React.FC<Props> = ({
               type="button"
               onClick={logout}
               title="Sair do sistema"
-              className="p-2 rounded-lg bg-[#0d213e] hover:bg-rose-950/70 border border-[#1c3860] hover:border-rose-700 text-blue-200 hover:text-rose-200 flex items-center justify-center transition-colors cursor-pointer"
+              className="p-2 rounded-lg bg-[#002446] hover:bg-rose-950/70 border border-[#0e3f6e] hover:border-rose-700 text-blue-200 hover:text-rose-200 flex items-center justify-center transition-colors cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
             </button>

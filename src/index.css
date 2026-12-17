@@ -6,20 +6,20 @@
 
 :root,
 [data-theme="ocean"] {
-  --theme-primary: #2563eb;
-  --theme-primary-hover: #1d4ed8;
-  --theme-primary-rgb: 37, 99, 235;
+  --theme-primary: #1d75d8;
+  --theme-primary-hover: #2589f5;
+  --theme-primary-rgb: 29, 117, 216;
   --theme-primary-text: #ffffff;
-  --theme-bg-app: #080d1a;
-  --theme-bg-sidebar: #050811;
-  --theme-bg-card: #0e1626;
-  --theme-bg-card-subtle: #141f36;
-  --theme-border: #1e293b;
-  --theme-border-highlight: #334155;
+  --theme-bg-app: #002446;
+  --theme-bg-sidebar: #001c38;
+  --theme-bg-card: #042d56;
+  --theme-bg-card-subtle: #001a34;
+  --theme-border: #0e3f6e;
+  --theme-border-highlight: #1a548c;
   --theme-text-main: #f8fafc;
-  --theme-text-muted: #94a3b8;
-  --theme-scrollbar-track: #080d1a;
-  --theme-scrollbar-thumb: #1e293b;
+  --theme-text-muted: #9ec0e0;
+  --theme-scrollbar-track: #001a34;
+  --theme-scrollbar-thumb: #12487a;
 }
 
 [data-theme="emerald"] {
@@ -367,11 +367,58 @@
   border-color: var(--theme-border-highlight) !important;
 }
 
-/* Sidebar Blue Theme with Crisp White Text (Menu Lateral Corporativo) */
+/* Refinamento completo de superfícies no tema padrão #002446 */
+[data-theme="ocean"] .bg-zinc-950\/80,
+[data-theme="ocean"] .bg-zinc-950\/70,
+[data-theme="ocean"] .bg-zinc-950\/50,
+[data-theme="ocean"] .bg-zinc-950\/40 {
+  background-color: rgba(0, 26, 52, 0.85) !important;
+}
+
+[data-theme="ocean"] .bg-zinc-900\/80,
+[data-theme="ocean"] .bg-zinc-900\/60,
+[data-theme="ocean"] .bg-zinc-900\/50 {
+  background-color: rgba(4, 45, 86, 0.88) !important;
+}
+
+[data-theme="ocean"] .bg-zinc-800,
+[data-theme="ocean"] .bg-zinc-800\/90,
+[data-theme="ocean"] .bg-zinc-800\/80,
+[data-theme="ocean"] .bg-zinc-800\/70,
+[data-theme="ocean"] .bg-zinc-800\/60,
+[data-theme="ocean"] .bg-zinc-800\/50,
+[data-theme="ocean"] .bg-zinc-800\/40 {
+  background-color: #063563 !important;
+}
+
+[data-theme="ocean"] .hover\:bg-zinc-800:hover,
+[data-theme="ocean"] .hover\:bg-zinc-800\/80:hover,
+[data-theme="ocean"] .hover\:bg-zinc-800\/60:hover,
+[data-theme="ocean"] .hover\:bg-zinc-800\/50:hover,
+[data-theme="ocean"] .hover\:bg-zinc-800\/40:hover,
+[data-theme="ocean"] .hover\:bg-zinc-700:hover {
+  background-color: #0b447a !important;
+}
+
+[data-theme="ocean"] .border-zinc-800\/80,
+[data-theme="ocean"] .border-zinc-800\/60,
+[data-theme="ocean"] .border-zinc-700\/80 {
+  border-color: #0e3f6e !important;
+}
+
+[data-theme="ocean"] .text-zinc-400 {
+  color: #9ec0e0 !important;
+}
+
+[data-theme="ocean"] .text-zinc-500 {
+  color: #7ca3c7 !important;
+}
+
+/* Sidebar Blue Theme with Crisp White Text (#002446) */
 aside.crm-sidebar-blue {
-  background-color: #0d213e !important;
-  background-image: linear-gradient(180deg, #102a4e 0%, #0d213e 50%, #08172c 100%) !important;
-  border-right: 1px solid #1c3860 !important;
+  background-color: #002446 !important;
+  background-image: linear-gradient(180deg, #002a52 0%, #002446 55%, #001b36 100%) !important;
+  border-right: 1px solid #0e3f6e !important;
   color: #ffffff !important;
 }
 
@@ -462,15 +509,15 @@ aside.crm-sidebar-blue button:hover .text-blue-200 {
   color: #94a3b8 !important;
 }
 
-/* Sidebar Blue Theme with Crisp White Text - High Specificity Protection */
+/* Sidebar Blue Theme with Crisp White Text (#002446) - High Specificity Protection */
 aside.crm-sidebar-blue,
 [data-theme] aside.crm-sidebar-blue,
 [data-theme="light"] aside.crm-sidebar-blue,
 [data-theme="light-emerald"] aside.crm-sidebar-blue,
 [data-theme="light-warm"] aside.crm-sidebar-blue {
-  background-color: #0d213e !important;
-  background-image: linear-gradient(180deg, #102a4e 0%, #0d213e 50%, #08172c 100%) !important;
-  border-right: 1px solid #1c3860 !important;
+  background-color: #002446 !important;
+  background-image: linear-gradient(180deg, #002a52 0%, #002446 55%, #001b36 100%) !important;
+  border-right: 1px solid #0e3f6e !important;
   color-scheme: dark !important;
 }
 
@@ -521,33 +568,33 @@ aside.crm-sidebar-blue button:hover .text-blue-200 {
   color: #ffffff !important;
 }
 
-/* Topbar Light Blue Theme - High Specificity Protection */
+/* Topbar Deep Navy Theme (#002446) - High Specificity Protection */
 header.crm-topbar-lightblue,
 [data-theme] header.crm-topbar-lightblue,
 [data-theme="light"] header.crm-topbar-lightblue,
 [data-theme="light-emerald"] header.crm-topbar-lightblue,
 [data-theme="light-warm"] header.crm-topbar-lightblue {
-  background-color: #e1effc !important;
-  background-image: linear-gradient(180deg, #edf5fd 0%, #e0edfd 100%) !important;
-  border-bottom: 1px solid #bfdbfe !important;
-  color-scheme: light !important;
+  background-color: #002446 !important;
+  background-image: linear-gradient(180deg, #002b54 0%, #002446 100%) !important;
+  border-bottom: 1px solid #0e3f6e !important;
+  color-scheme: dark !important;
 }
 
 header.crm-topbar-lightblue h1,
 [data-theme] header.crm-topbar-lightblue h1 {
-  color: #0f2a4a !important;
+  color: #ffffff !important;
 }
 
 header.crm-topbar-lightblue input#topbar-search-input,
 [data-theme] header.crm-topbar-lightblue input#topbar-search-input {
-  background-color: #ffffff !important;
-  border-color: #bfdbfe !important;
-  color: #0f2a4a !important;
+  background-color: #001a34 !important;
+  border-color: #12487a !important;
+  color: #ffffff !important;
 }
 
 header.crm-topbar-lightblue input#topbar-search-input::placeholder,
 [data-theme] header.crm-topbar-lightblue input#topbar-search-input::placeholder {
-  color: #64748b !important;
+  color: #8cb2d6 !important;
 }
 
 /* Print Stylesheet for Professional Proposals & Documents */

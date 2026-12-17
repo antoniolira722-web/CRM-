@@ -415,14 +415,14 @@ export interface ThemeOption {
 export const THEME_OPTIONS: ThemeOption[] = [
   {
     id: 'ocean',
-    name: 'Azul Petróleo',
-    label: 'Azul Petróleo (Linx / TOTVS)',
-    description: 'Visual moderno corporativo em azul petróleo de alta tecnologia e confiança.',
-    primaryColor: '#2563eb',
-    primaryBg: '#3b82f6',
-    previewBg: '#080d1a',
-    previewCard: '#0e1626',
-    previewBorder: '#1e293b',
+    name: 'Azul Marinho (#002446)',
+    label: 'Azul Marinho Corporativo (#002446)',
+    description: 'Paleta oficial em azul marinho profundo (#002446) com contraste nítido e visual executivo.',
+    primaryColor: '#1d75d8',
+    primaryBg: '#2589f5',
+    previewBg: '#002446',
+    previewCard: '#042d56',
+    previewBorder: '#0e3f6e',
     isDark: true,
     category: 'escuro'
   },
