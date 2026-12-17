@@ -122,6 +122,7 @@ export interface Filial {
 export interface Modulo {
   nome: string;
   preco?: number;
+  quantidade?: number;
   descricao?: string;
 }
 
@@ -227,6 +228,7 @@ export interface PropostaItem {
   modulos?: Modulo[];
   modulosDisponiveis?: Modulo[];
   modulosInclusos?: string[];
+  modulosDetalhes?: Modulo[];
 }
 
 export type ItemProposta = {
@@ -240,6 +242,7 @@ export type ItemProposta = {
   implantacao: number;
   mensalidade: number;
   modulosInclusos?: string[];
+  modulosDetalhes?: Modulo[];
 };
 
 export interface VinculoProposta {

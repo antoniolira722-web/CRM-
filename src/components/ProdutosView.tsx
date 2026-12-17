@@ -36,6 +36,25 @@ export const ProdutosView: React.FC = () => {
   // New module input
   const [modNome, setModNome] = useState('');
   const [modDesc, setModDesc] = useState('');
+  const [modQtd, setModQtd] = useState<number>(1);
+  const [modPreco, setModPreco] = useState<number>(0);
+
+  const normalizeModulo = (m: any): ModuloProduto => {
+    if (typeof m === 'string') {
+      return { nome: m, descricao: '', preco: 0, quantidade: 1 };
+    }
+    return {
+      nome: m?.nome || '',
+      descricao: m?.descricao || '',
+      preco: Number(m?.preco) || 0,
+      quantidade: Number(m?.quantidade) > 0 ? Number(m.quantidade) : 1
+    };
+  };
+
+  const totalModulos = modulos.reduce(
+    (sum, m) => sum + (Number(m.preco) || 0) * (Number(m.quantidade) || 1),
+    0
+  );
 
   const formatMoney = (v: number) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v || 0);
@@ -53,6 +72,8 @@ export const ProdutosView: React.FC = () => {
     setModulos([]);
     setModNome('');
     setModDesc('');
+    setModQtd(1);
+    setModPreco(0);
     setIsModalOpen(true);
   };
 
@@ -65,20 +86,34 @@ export const ProdutosView: React.FC = () => {
     setImplantacao(p.implantacao);
     setMensalidade(p.mensalidade);
     setDescricao(p.descricao);
-    setModulos(p.modulos || []);
+    setModulos((p.modulos || []).map(normalizeModulo));
     setModNome('');
     setModDesc('');
+    setModQtd(1);
+    setModPreco(0);
     setIsModalOpen(true);
   };
 
   const handleAddModulo = () => {
     if (!modNome.trim()) {
-      addToast('Informe o nome do módulo.', 'error');
+      addToast('Informe o nome do módulo/item.', 'error');
       return;
     }
-    setModulos(prev => [...prev, { nome: modNome.trim(), descricao: modDesc.trim() }]);
+    const novoItem: ModuloProduto = {
+      nome: modNome.trim(),
+      descricao: modDesc.trim(),
+      quantidade: Number(modQtd) > 0 ? Number(modQtd) : 1,
+      preco: Number(modPreco) || 0
+    };
+    setModulos(prev => [...prev, novoItem]);
     setModNome('');
     setModDesc('');
+    setModQtd(1);
+    setModPreco(0);
+  };
+
+  const handleUpdateModulo = (index: number, patch: Partial<ModuloProduto>) => {
+    setModulos(prev => prev.map((m, i) => (i === index ? { ...m, ...patch } : m)));
   };
 
   const handleRemoveModulo = (index: number) => {
@@ -205,18 +240,33 @@ export const ProdutosView: React.FC = () => {
               {p.modulos && p.modulos.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-zinc-800/80">
                   <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block mb-1.5">
-                    Módulos Inclusos ({p.modulos.length})
+                    Itens / Módulos Inclusos ({p.modulos.length})
                   </span>
                   <div className="space-y-1">
-                    {p.modulos.map((m, idx) => (
-                      <div key={idx} className="flex items-start gap-1.5 text-xs text-zinc-200">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#3ecf8e] shrink-0 mt-0.5" />
-                        <div>
-                          <strong>{m.nome}</strong>
-                          {m.descricao && <span className="text-[11px] text-zinc-400"> — {m.descricao}</span>}
+                    {p.modulos.map((rawMod, idx) => {
+                      const m = normalizeModulo(rawMod);
+                      const qtdMod = m.quantidade || 1;
+                      const subtotalMod = (m.preco || 0) * qtdMod;
+                      return (
+                        <div key={idx} className="flex items-start justify-between gap-2 text-xs text-zinc-200">
+                          <div className="flex items-start gap-1.5 min-w-0">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#3ecf8e] shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                              <strong>
+                                {qtdMod > 1 ? `${qtdMod}x ` : ''}
+                                {m.nome}
+                              </strong>
+                              {m.descricao && <span className="text-[11px] text-zinc-400"> — {m.descricao}</span>}
+                            </div>
+                          </div>
+                          {subtotalMod > 0 && (
+                            <span className="text-[11px] font-semibold text-emerald-400 shrink-0 tabular-nums">
+                              {formatMoney(subtotalMod)}
+                            </span>
+                          )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -379,59 +429,143 @@ export const ProdutosView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Modulos Manager */}
+              {/* Modulos / Itens Manager */}
               <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="font-bold text-zinc-100 flex items-center gap-1.5">
                     <Layers className="w-3.5 h-3.5 text-[#3ecf8e]" />
-                    <span>Módulos do Sistema ({modulos.length})</span>
+                    <span>Itens / Módulos do Sistema ({modulos.length})</span>
                   </label>
+                  {totalModulos > 0 && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-zinc-400">
+                        Soma dos itens:{' '}
+                        <strong className="text-emerald-400">{formatMoney(totalModulos)}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreco(totalModulos);
+                          addToast(
+                            `Valor ${tipoCobranca === 'venda' ? 'de Venda' : 'da Licença'} atualizado para ${formatMoney(totalModulos)}.`,
+                            'success'
+                          );
+                        }}
+                        className="px-2 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[10px] font-semibold transition-colors cursor-pointer"
+                      >
+                        Aplicar no {tipoCobranca === 'venda' ? 'Valor de Venda' : 'Valor da Licença'}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex flex-col sm:flex-row gap-2">
+                {/* Form para adicionar novo item com valor */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                   <input
                     type="text"
                     value={modNome}
                     onChange={e => setModNome(e.target.value)}
-                    placeholder="Nome do Módulo (Ex: Concentrador de Bombas)"
-                    className="flex-1 px-3 py-1.5 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
+                    placeholder="Nome do Item / Módulo (Ex: Concentrador)"
+                    className="sm:col-span-5 px-3 py-1.5 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
                   />
                   <input
                     type="text"
                     value={modDesc}
                     onChange={e => setModDesc(e.target.value)}
-                    placeholder="Descrição breve"
-                    className="flex-1 px-3 py-1.5 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
+                    placeholder="Descrição (opcional)"
+                    className="sm:col-span-3 px-3 py-1.5 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
                   />
+                  <input
+                    type="number"
+                    min="1"
+                    value={modQtd}
+                    onChange={e => setModQtd(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                    title="Quantidade"
+                    placeholder="Qtd"
+                    className="sm:col-span-1 px-2 py-1.5 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 text-center focus:outline-none focus:border-[#3ecf8e]"
+                  />
+                  <CurrencyInput
+                    value={modPreco}
+                    onChange={setModPreco}
+                    placeholder="Valor (R$)"
+                    className="sm:col-span-3 px-2.5 py-1.5 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 text-right focus:outline-none focus:border-[#3ecf8e]"
+                  />
+                </div>
+                <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={handleAddModulo}
-                    className="px-3 py-1.5 bg-[#3ecf8e] hover:bg-[#34b27b] text-black font-semibold rounded-lg shrink-0 transition-colors shadow-sm"
+                    className="px-3.5 py-1.5 bg-[#3ecf8e] hover:bg-[#34b27b] text-black font-semibold rounded-lg shrink-0 transition-colors shadow-sm cursor-pointer"
                   >
-                    Adicionar
+                    + Adicionar Item
                   </button>
                 </div>
 
                 {modulos.length > 0 && (
-                  <div className="space-y-1.5 pt-1">
-                    {modulos.map((m, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800"
-                      >
-                        <div className="text-zinc-200">
-                          <strong>{m.nome}</strong>
-                          {m.descricao && <span className="text-zinc-400"> — {m.descricao}</span>}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveModulo(idx)}
-                          className="text-rose-400 hover:text-rose-300 transition-colors"
+                  <div className="space-y-2 pt-1">
+                    {modulos.map((rawMod, idx) => {
+                      const m = normalizeModulo(rawMod);
+                      const qtdItem = m.quantidade || 1;
+                      const subItem = (m.preco || 0) * qtdItem;
+                      return (
+                        <div
+                          key={idx}
+                          className="grid grid-cols-1 sm:grid-cols-12 items-center gap-2 p-2 rounded-lg bg-zinc-900 border border-zinc-800"
                         >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                          <div className="sm:col-span-5 min-w-0">
+                            <input
+                              type="text"
+                              value={m.nome}
+                              onChange={e => handleUpdateModulo(idx, { nome: e.target.value })}
+                              placeholder="Nome do item"
+                              className="w-full px-2 py-1 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 font-semibold text-xs focus:outline-none focus:border-[#3ecf8e]"
+                            />
+                            {m.descricao ? (
+                              <div className="text-[10px] text-zinc-400 mt-0.5 truncate px-1">{m.descricao}</div>
+                            ) : null}
+                          </div>
+
+                          <div className="sm:col-span-2 flex items-center gap-1">
+                            <span className="text-[10px] text-zinc-400 shrink-0">Qtd:</span>
+                            <input
+                              type="number"
+                              min="1"
+                              value={qtdItem}
+                              onChange={e =>
+                                handleUpdateModulo(idx, {
+                                  quantidade: Math.max(1, parseInt(e.target.value, 10) || 1)
+                                })
+                              }
+                              className="w-full px-1.5 py-1 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 text-center text-xs focus:outline-none focus:border-[#3ecf8e]"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-3 flex items-center gap-1">
+                            <span className="text-[10px] text-zinc-400 shrink-0">R$</span>
+                            <CurrencyInput
+                              value={m.preco || 0}
+                              onChange={val => handleUpdateModulo(idx, { preco: val })}
+                              placeholder="0,00"
+                              className="w-full px-2 py-1 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 text-right text-xs focus:outline-none focus:border-[#3ecf8e]"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-2 flex items-center justify-between sm:justify-end gap-2">
+                            <span className="text-[11px] font-bold text-emerald-400 tabular-nums truncate" title="Subtotal do item">
+                              {subItem > 0 ? formatMoney(subItem) : 'Incluso'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveModulo(idx)}
+                              className="text-rose-400 hover:text-rose-300 transition-colors shrink-0 p-1 cursor-pointer"
+                              title="Remover item"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

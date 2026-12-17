@@ -338,10 +338,25 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
     setFiliaisList(l.filiais || []);
   };
 
+  const normalizeModulosList = (mods: any): { nome: string; descricao?: string; preco?: number; quantidade?: number }[] => {
+    if (!Array.isArray(mods)) return [];
+    return mods.map((m: any) =>
+      typeof m === 'string'
+        ? { nome: m, descricao: '', preco: 0, quantidade: 1 }
+        : {
+            nome: m?.nome || '',
+            descricao: m?.descricao || '',
+            preco: Number(m?.preco) || 0,
+            quantidade: Number(m?.quantidade) > 0 ? Number(m.quantidade) : 1
+          }
+    ).filter(m => m.nome);
+  };
+
   const handleAddProductItem = (prodId: string) => {
     const p = produtos.find(item => item.id === prodId);
     if (!p) return;
 
+    const modulosNorm = normalizeModulosList(p.modulos);
     const newItem: ItemProposta = {
       produtoId: p.id,
       nome: p.nome,
@@ -352,7 +367,8 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
       precoUnitario: p.preco,
       implantacao: p.implantacao,
       mensalidade: p.tipoCobranca === 'venda' ? 0 : p.mensalidade,
-      modulosInclusos: p.modulos.map(m => m.nome)
+      modulosInclusos: modulosNorm.map(m => m.nome),
+      modulosDetalhes: modulosNorm
     };
 
     setItens(prev => [...prev, newItem]);
@@ -412,18 +428,22 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
     setClienteCidade(p.clienteCidade || p.cidade || '');
     setReplicarFiliais(p.replicarFiliais || false);
     setFiliaisList(p.filiais || []);
-    setItens((p.itens || []).map((it: any) => ({
-      produtoId: it.produtoId || it.id || '',
-      nome: it.nome || 'Sistema',
-      descricao: it.descricao || '',
-      tipo: it.tipo || 'sistema',
-      tipoCobranca: it.tipoCobranca || 'licenca',
-      quantidade: it.quantidade || it.qtd || 1,
-      precoUnitario: it.precoUnitario ?? it.preco ?? 0,
-      implantacao: it.implantacao ?? 0,
-      mensalidade: it.mensalidade ?? 0,
-      modulosInclusos: it.modulosInclusos || (it.modulos ? it.modulos.map((m: any) => m.nome) : [])
-    })));
+    setItens((p.itens || []).map((it: any) => {
+      const detalhes = normalizeModulosList(it.modulosDetalhes || it.modulos || it.modulosInclusos);
+      return {
+        produtoId: it.produtoId || it.id || '',
+        nome: it.nome || 'Sistema',
+        descricao: it.descricao || '',
+        tipo: it.tipo || 'sistema',
+        tipoCobranca: it.tipoCobranca || 'licenca',
+        quantidade: it.quantidade || it.qtd || 1,
+        precoUnitario: it.precoUnitario ?? it.preco ?? 0,
+        implantacao: it.implantacao ?? 0,
+        mensalidade: it.mensalidade ?? 0,
+        modulosInclusos: detalhes.map(m => m.nome),
+        modulosDetalhes: detalhes
+      };
+    }));
 
     const dLicVal = p.descontoLicencaValor ?? 0;
     const dLicPct = p.descontoLicencaPercentual ?? 0;
@@ -1073,11 +1093,26 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                               </>
                             )}
                           </div>
-                          {item.modulosInclusos && (
+                          {item.modulosDetalhes && item.modulosDetalhes.some(m => (m.preco || 0) > 0) ? (
+                            <div className="mt-1.5 space-y-0.5 border-t border-zinc-800/80 pt-1">
+                              {item.modulosDetalhes.map((m, mi) => {
+                                const mQtd = m.quantidade || 1;
+                                const mSub = (m.preco || 0) * mQtd;
+                                return (
+                                  <div key={mi} className="flex items-center justify-between gap-2 text-[10px] text-zinc-300">
+                                    <span>• {mQtd > 1 ? `${mQtd}x ` : ''}{m.nome}</span>
+                                    {mSub > 0 && (
+                                      <span className="text-emerald-400 font-semibold tabular-nums">{formatMoney(mSub)}</span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : item.modulosInclusos && item.modulosInclusos.length > 0 ? (
                             <div className="text-[10px] text-zinc-400 mt-1">
                               Módulos: {item.modulosInclusos.join(', ')}
                             </div>
-                          )}
+                          ) : null}
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
@@ -1689,14 +1724,36 @@ export const PropostasView: React.FC<Props> = ({ onOpenEmailModal }) => {
                         const preco = it.precoUnitario ?? it.preco ?? 0;
                         const impl = it.implantacao ?? 0;
                         const mens = it.mensalidade ?? 0;
-                        const modulos = it.modulosInclusos || (it.modulos ? it.modulos.map((m: any) => m.nome) : []);
+                        const modulosDet = normalizeModulosList(it.modulosDetalhes || it.modulos || it.modulosInclusos);
+                        const hasModPrices = modulosDet.some(m => (m.preco || 0) > 0);
                         return (
                           <tr key={i} className="hover:bg-slate-50/50">
                             <td className="py-1.5 px-2.5">
                               <div className="font-bold text-slate-900 text-[11px] leading-snug">{it.nome}</div>
-                              {modulos.length > 0 ? (
+                              {hasModPrices ? (
+                                <div className="mt-1 space-y-0.5 pl-1 border-l-2 border-slate-200">
+                                  {modulosDet.map((m, mi) => {
+                                    const mQtd = (m.quantidade || 1) * qtd;
+                                    const mSub = (m.preco || 0) * mQtd;
+                                    return (
+                                      <div key={mi} className="flex items-center justify-between gap-2 text-[9.5px] text-slate-600 leading-tight">
+                                        <span>
+                                          • {mQtd > 1 ? `${mQtd}x ` : ''}
+                                          {m.nome}
+                                          {m.descricao ? ` (${m.descricao})` : ''}
+                                        </span>
+                                        {mSub > 0 && (
+                                          <span className="font-semibold text-slate-800 shrink-0 tabular-nums">
+                                            {formatMoney(mSub)}
+                                          </span>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : modulosDet.length > 0 ? (
                                 <div className="text-[9.5px] text-slate-500 mt-0.5 leading-tight font-normal">
-                                  Módulos: {modulos.join(' • ')}
+                                  Módulos: {modulosDet.map(m => m.nome).join(' • ')}
                                 </div>
                               ) : it.descricao ? (
                                 <div className="text-[9.5px] text-slate-500 mt-0.5 leading-tight font-normal">
