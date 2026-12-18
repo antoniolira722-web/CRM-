@@ -46,6 +46,8 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
   const [editingLead, setEditingLead] = useState<Lead | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [viewingLinksLead, setViewingLinksLead] = useState<Lead | null>(null);
+  const [formError, setFormError] = useState<string>('');
+  const [confirmAction, setConfirmAction] = useState<{ id: string; type: 'delete' | 'convert' } | null>(null);
 
   // Form State
   const [nome, setNome] = useState('');
@@ -86,6 +88,7 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
 
   const openNewModal = () => {
     setEditingLead(null);
+    setFormError('');
     setNome('');
     setEmpresa('');
     setTipo('posto');
@@ -108,36 +111,43 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
 
   const openEditModal = (l: Lead) => {
     setEditingLead(l);
-    setNome(l.nome);
-    setEmpresa(l.empresa);
+    setFormError('');
+    setNome(l.nome || '');
+    setEmpresa(l.empresa || '');
     setTipo(l.tipo);
-    setCnpj(l.cnpj);
+    setCnpj(l.cnpj || '');
     setFiliais(l.filiais || []);
-    setTelefone(l.telefone);
-    setEmail(l.email);
-    setCidade(l.cidade);
+    setTelefone(l.telefone || '');
+    setEmail(l.email || '');
+    setCidade(l.cidade || '');
     setEndereco(l.endereco || '');
     setBombas(l.bombas || '');
     setTamanhoLoja(l.tamanhoLoja || '');
-    setOrigem(l.origem);
-    setStatus(l.status);
-    setValorEstimado(l.valorEstimado);
-    setValorImplantacao(l.valorImplantacao);
-    setValorMensalidade(l.valorMensalidade);
+    setOrigem(l.origem || 'Indicação');
+    setStatus(l.status || 'lead');
+    setValorEstimado(l.valorEstimado || 0);
+    setValorImplantacao(l.valorImplantacao || 0);
+    setValorMensalidade(l.valorMensalidade || 0);
     setObservacoes(l.observacoes || '');
     setIsModalOpen(true);
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nome.trim() || !empresa.trim()) {
-      addToast('Preencha nome do contato e empresa.', 'error');
+    setFormError('');
+
+    if (!empresa.trim()) {
+      const msg = 'Preencha o Nome da Empresa / Posto para salvar o lead.';
+      setFormError(msg);
+      addToast(msg, 'error');
       return;
     }
 
+    const cleanNome = nome.trim() || 'A definir';
+
     if (editingLead) {
       updateLead(editingLead.id, {
-        nome: nome.trim(),
+        nome: cleanNome,
         empresa: empresa.trim(),
         tipo,
         cnpj: cnpj.trim(),
@@ -157,7 +167,7 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
       });
     } else {
       addLead({
-        nome: nome.trim(),
+        nome: cleanNome,
         empresa: empresa.trim(),
         tipo,
         cnpj: cnpj.trim(),
@@ -175,6 +185,9 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
         valorMensalidade: Number(valorMensalidade) || 0,
         observacoes: observacoes.trim()
       });
+      // Limpa filtros conflitantes para o novo lead aparecer imediatamente na lista
+      if (filterTipo && filterTipo !== tipo) setFilterTipo('');
+      if (filterStatus && filterStatus !== status) setFilterStatus('');
     }
     setIsModalOpen(false);
   };
@@ -243,8 +256,8 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
     if (filterStatus && l.status !== filterStatus) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
-      const matchName = l.nome.toLowerCase().includes(q);
-      const matchCompany = l.empresa.toLowerCase().includes(q);
+      const matchName = (l.nome || '').toLowerCase().includes(q);
+      const matchCompany = (l.empresa || '').toLowerCase().includes(q);
       const matchCity = (l.cidade || '').toLowerCase().includes(q);
       const matchCnpj = (l.cnpj || '').includes(q);
       if (!matchName && !matchCompany && !matchCity && !matchCnpj) return false;
@@ -412,31 +425,57 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
 
-                          {l.status !== 'fechado' && (
-                            <button
-                              onClick={() => {
-                                if (confirm(`Deseja converter o lead "${l.empresa}" em cliente ativo?`)) {
-                                  convertLeadToCliente(l.id);
-                                }
-                              }}
-                              className="p-1.5 rounded-lg bg-zinc-950 hover:bg-emerald-900/40 text-[#3ecf8e] hover:text-emerald-300 border border-zinc-800 transition-colors"
-                              title="Converter em Cliente Ativo"
-                            >
-                              <CheckCircle className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          {confirmAction?.id === l.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (confirmAction.type === 'convert') {
+                                    convertLeadToCliente(l.id);
+                                  } else {
+                                    deleteLead(l.id);
+                                  }
+                                  setConfirmAction(null);
+                                }}
+                                className={`px-2 py-1 rounded-lg text-[11px] font-bold text-white transition-colors ${
+                                  confirmAction.type === 'convert'
+                                    ? 'bg-emerald-600 hover:bg-emerald-500'
+                                    : 'bg-rose-600 hover:bg-rose-500'
+                                }`}
+                              >
+                                {confirmAction.type === 'convert' ? 'Converter?' : 'Excluir?'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmAction(null)}
+                                className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px]"
+                              >
+                                Não
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              {l.status !== 'fechado' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmAction({ id: l.id, type: 'convert' })}
+                                  className="p-1.5 rounded-lg bg-zinc-950 hover:bg-emerald-900/40 text-[#3ecf8e] hover:text-emerald-300 border border-zinc-800 transition-colors"
+                                  title="Converter em Cliente Ativo"
+                                >
+                                  <CheckCircle className="w-3.5 h-3.5" />
+                                </button>
+                              )}
 
-                          <button
-                            onClick={() => {
-                              if (confirm(`Excluir o lead "${l.empresa}"?`)) {
-                                deleteLead(l.id);
-                              }
-                            }}
-                            className="p-1.5 rounded-lg bg-zinc-950 hover:bg-rose-950 text-rose-400 hover:text-rose-300 border border-zinc-800 transition-colors"
-                            title="Excluir Lead"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmAction({ id: l.id, type: 'delete' })}
+                                className="p-1.5 rounded-lg bg-zinc-950 hover:bg-rose-950 text-rose-400 hover:text-rose-300 border border-zinc-800 transition-colors"
+                                title="Excluir Lead"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -465,7 +504,7 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 text-xs">
+            <form onSubmit={handleSave} noValidate className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 text-xs">
               {/* Client Auto-import */}
               {!editingLead && clientes.length > 0 && (
                 <div className="p-3 rounded-lg bg-zinc-950 border border-zinc-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
@@ -489,13 +528,12 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-zinc-400 font-semibold mb-1">Nome do Contato *</label>
+                  <label className="block text-zinc-400 font-semibold mb-1">Nome do Contato</label>
                   <input
                     type="text"
-                    required
                     value={nome}
                     onChange={e => setNome(e.target.value)}
-                    placeholder="Ex: Carlos Mendes"
+                    placeholder="Ex: Carlos Mendes (opcional)"
                     className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
                   />
                 </div>
@@ -506,7 +544,10 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
                     type="text"
                     required
                     value={empresa}
-                    onChange={e => setEmpresa(e.target.value)}
+                    onChange={e => {
+                      setEmpresa(e.target.value);
+                      if (formError) setFormError('');
+                    }}
                     placeholder="Ex: Auto Posto Estrela do Sul"
                     className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
                   />
@@ -547,7 +588,8 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
                 <div>
                   <label className="block text-zinc-400 font-semibold mb-1">E-mail</label>
                   <input
-                    type="email"
+                    type="text"
+                    inputMode="email"
                     value={email}
                     onChange={e => setEmail(e.target.value)}
                     placeholder="contato@posto.com.br"
@@ -728,6 +770,12 @@ export const LeadsView: React.FC<Props> = ({ onOpenEmailModal }) => {
                   className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-zinc-100 focus:outline-none focus:border-[#3ecf8e]"
                 />
               </div>
+
+              {formError && (
+                <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs font-medium">
+                  {formError}
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-800">
                 <button

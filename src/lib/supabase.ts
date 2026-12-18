@@ -595,3 +595,65 @@ export async function pullAllDataFromSupabase(): Promise<{
     return { ok: false, message: `Erro ao buscar do Supabase: ${err.message || String(err)}` };
   }
 }
+
+export async function upsertLeadToSupabase(lead: Lead, deal?: Deal): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  try {
+    await client.from('crm_leads').upsert({
+      id: lead.id,
+      nome: lead.nome || '',
+      empresa: lead.empresa || '',
+      tipo: lead.tipo || 'posto',
+      cnpj: lead.cnpj || '',
+      filiais: lead.filiais || [],
+      telefone: lead.telefone || '',
+      email: lead.email || '',
+      cidade: lead.cidade || '',
+      endereco: lead.endereco || '',
+      lat: typeof lead.lat === 'number' ? lead.lat : (parseFloat(String(lead.lat)) || null),
+      lng: typeof lead.lng === 'number' ? lead.lng : (parseFloat(String(lead.lng)) || null),
+      bombas: lead.bombas || '',
+      tamanho_loja: lead.tamanhoLoja || '',
+      origem: lead.origem || 'Indicação',
+      status: lead.status || 'lead',
+      valor_estimado: lead.valorEstimado || 0,
+      valor_implantacao: lead.valorImplantacao || 0,
+      valor_mensalidade: lead.valorMensalidade || 0,
+      observacoes: lead.observacoes || '',
+      historico: lead.historico || [],
+      criado_em: lead.criadoEm || new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    });
+
+    if (deal) {
+      await client.from('crm_deals').upsert({
+        id: deal.id,
+        lead_id: deal.leadId,
+        titulo: deal.titulo,
+        contato: deal.contato,
+        valor: deal.valor || 0,
+        stage: deal.stage || 'lead',
+        tipo: deal.tipo || 'posto',
+        criado_em: deal.criadoEm || new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      });
+    }
+  } catch (err) {
+    console.warn('Falha ao sincronizar lead com Supabase:', err);
+  }
+}
+
+export async function deleteLeadFromSupabase(leadId: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  try {
+    await client.from('crm_deals').delete().eq('lead_id', leadId);
+    await client.from('crm_leads').delete().eq('id', leadId);
+  } catch (err) {
+    console.warn('Falha ao excluir lead no Supabase:', err);
+  }
+}
+

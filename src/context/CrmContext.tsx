@@ -28,7 +28,9 @@ import {
   saveSupabaseConfig,
   pushAllDataToSupabase,
   pullAllDataFromSupabase,
-  testSupabaseConnection
+  testSupabaseConnection,
+  upsertLeadToSupabase,
+  deleteLeadFromSupabase
 } from '../lib/supabase';
 import {
   getAuthToken,
@@ -488,6 +490,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(async () => {
+      saveTimerRef.current = null;
       if (!getAuthToken()) return;
       try {
         setIsSyncing(true);
@@ -516,7 +519,10 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }, 400);
 
     return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
     };
   }, [currentUser, empresa, produtos, leads, clientes, deals, propostas, visitas, atividades, handleUnauthorized]);
 
@@ -542,20 +548,24 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setCurrentUser(json.user);
       addToast(`Bem-vindo, ${json.user.nome || json.user.user}!`, 'success');
 
-      // Auto-pull from Supabase if configured
+      // Mescla não-destrutiva do Supabase (nunca sobrescreve nem apaga leads/registros mais recentes do servidor)
       const cfg = getSupabaseConfig();
       if (cfg.enabled && cfg.url && cfg.anonKey) {
+        const mergeById = <T extends { id: string }>(current: T[], incoming?: T[]): T[] => {
+          if (!Array.isArray(incoming) || incoming.length === 0) return current;
+          const existingIds = new Set(current.map(item => item.id));
+          const onlyInRemote = incoming.filter(item => item && item.id && !existingIds.has(item.id));
+          return onlyInRemote.length > 0 ? [...current, ...onlyInRemote] : current;
+        };
+
         pullAllDataFromSupabase().then(syncRes => {
           if (syncRes.ok && syncRes.data) {
-            if (syncRes.data.empresa) setEmpresa(syncRes.data.empresa);
-            if (syncRes.data.produtos?.length) setProdutos(syncRes.data.produtos);
-            if (syncRes.data.leads) setLeads(syncRes.data.leads);
-            if (syncRes.data.clientes) setClientes(syncRes.data.clientes);
-            if (syncRes.data.deals) setDeals(syncRes.data.deals);
-            if (syncRes.data.propostas) setPropostas(syncRes.data.propostas);
-            if (syncRes.data.visitas) setVisitas(syncRes.data.visitas);
-            if (syncRes.data.atividades) setAtividades(syncRes.data.atividades);
-            addToast('Dados sincronizados com o Supabase!', 'success');
+            if (syncRes.data.leads?.length) setLeads(prev => mergeById(prev, syncRes.data!.leads));
+            if (syncRes.data.clientes?.length) setClientes(prev => mergeById(prev, syncRes.data!.clientes));
+            if (syncRes.data.deals?.length) setDeals(prev => mergeById(prev, syncRes.data!.deals));
+            if (syncRes.data.propostas?.length) setPropostas(prev => mergeById(prev, syncRes.data!.propostas));
+            if (syncRes.data.visitas?.length) setVisitas(prev => mergeById(prev, syncRes.data!.visitas));
+            if (syncRes.data.atividades?.length) setAtividades(prev => mergeById(prev, syncRes.data!.atividades));
           }
         });
       }
@@ -758,33 +768,97 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Leads
   const addLead = useCallback((l: Omit<Lead, 'id' | 'criadoEm' | 'historico'>) => {
-    const id = 'lead_' + Date.now().toString(36);
+    const id = 'lead_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     const criadoEm = new Date().toISOString();
     const newLead: Lead = {
       id,
       criadoEm,
       historico: [{ data: criadoEm, texto: 'Lead criado no sistema' }],
-      ...l
+      ...l,
+      nome: (l.nome || '').trim() || 'A definir',
+      empresa: (l.empresa || '').trim()
     };
-    setLeads(prev => [newLead, ...prev]);
 
     // Also auto-add to Deals (Pipeline)
     const newDeal: Deal = {
       id: 'deal_' + id,
       leadId: id,
-      titulo: l.empresa,
-      contato: l.nome,
-      valor: l.valorEstimado || 0,
-      stage: l.status || 'lead',
-      tipo: l.tipo,
+      titulo: newLead.empresa,
+      contato: newLead.nome,
+      valor: newLead.valorEstimado || 0,
+      stage: newLead.status || 'lead',
+      tipo: newLead.tipo,
       criadoEm
     };
+
+    // Garante que futuras alterações locais sejam sincronizadas mesmo se ocorrerem logo após o login
+    isInitialLoadCompletedRef.current = true;
+    isRemoteUpdatingRef.current = false;
+
+    setLeads(prev => [newLead, ...prev]);
     setDeals(prev => [newDeal, ...prev]);
 
+    // Persistência imediata no servidor (sem esperar debounce de 400ms)
+    fetch('/api/crm/lead', {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ lead: newLead, deal: newDeal })
+    })
+      .then(async res => {
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
+        if (!res.ok) {
+          addToast('Lead salvo localmente, mas houve falha ao gravar no servidor.', 'error');
+          return;
+        }
+        const json = await res.json().catch(() => ({}));
+        if (json.lastUpdated) {
+          lastSyncedTimestampRef.current = json.lastUpdated;
+        }
+      })
+      .catch(() => {
+        addToast('Sem conexão com o servidor. Lead mantido no dispositivo.', 'info');
+      });
+
+    // Sincroniza também com o Supabase se estiver ativado
+    upsertLeadToSupabase(newLead, newDeal);
+
     addToast('Lead cadastrado e adicionado ao funil!', 'success');
-  }, [addToast]);
+  }, [addToast, handleUnauthorized]);
 
   const updateLead = useCallback((id: string, l: Partial<Lead>) => {
+    const existingLead = leads.find(lead => lead.id === id);
+    const updatedLeadSnapshot: Lead | null = existingLead
+      ? {
+          ...existingLead,
+          ...l,
+          historico:
+            l.status && l.status !== existingLead.status
+              ? [
+                  { data: new Date().toISOString(), texto: `Status alterado para ${l.status.toUpperCase()}` },
+                  ...(existingLead.historico || [])
+                ]
+              : existingLead.historico
+        }
+      : null;
+
+    const existingDeal = deals.find(d => d.leadId === id);
+    const updatedDealSnapshot: Deal | null = existingDeal
+      ? {
+          ...existingDeal,
+          titulo: l.empresa || existingDeal.titulo,
+          contato: l.nome || existingDeal.contato,
+          valor: l.valorEstimado !== undefined ? l.valorEstimado : existingDeal.valor,
+          stage: l.status || existingDeal.stage,
+          tipo: l.tipo || existingDeal.tipo
+        }
+      : null;
+
+    isInitialLoadCompletedRef.current = true;
+    isRemoteUpdatingRef.current = false;
+
     setLeads(prev => prev.map(lead => {
       if (lead.id !== id) return lead;
       const updated = { ...lead, ...l };
@@ -810,14 +884,61 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       };
     }));
 
+    if (updatedLeadSnapshot) {
+      fetch('/api/crm/lead', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ lead: updatedLeadSnapshot, deal: updatedDealSnapshot || undefined })
+      })
+        .then(async res => {
+          if (res.status === 401) {
+            handleUnauthorized();
+            return;
+          }
+          if (res.ok) {
+            const json = await res.json().catch(() => ({}));
+            if (json.lastUpdated) {
+              lastSyncedTimestampRef.current = json.lastUpdated;
+            }
+          }
+        })
+        .catch(() => {});
+
+      upsertLeadToSupabase(updatedLeadSnapshot, updatedDealSnapshot || undefined);
+    }
+
     addToast('Lead atualizado!', 'success');
-  }, [addToast]);
+  }, [leads, deals, addToast, handleUnauthorized]);
 
   const deleteLead = useCallback((id: string) => {
+    isInitialLoadCompletedRef.current = true;
+    isRemoteUpdatingRef.current = false;
+
     setLeads(prev => prev.filter(l => l.id !== id));
     setDeals(prev => prev.filter(d => d.leadId !== id));
+
+    fetch(`/api/crm/lead/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders()
+    })
+      .then(async res => {
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
+        if (res.ok) {
+          const json = await res.json().catch(() => ({}));
+          if (json.lastUpdated) {
+            lastSyncedTimestampRef.current = json.lastUpdated;
+          }
+        }
+      })
+      .catch(() => {});
+
+    deleteLeadFromSupabase(id);
+
     addToast('Lead removido.', 'info');
-  }, [addToast]);
+  }, [addToast, handleUnauthorized]);
 
   const convertLeadToCliente = useCallback((leadId: string) => {
     const lead = leads.find(l => l.id === leadId);

@@ -1298,6 +1298,79 @@ app.post('/api/crm/data', requireAuth, (req, res) => {
   }
 });
 
+// Dedicated endpoint to save/update a single lead (and optional deal) immediately to disk
+app.post('/api/crm/lead', requireAuth, (req, res) => {
+  try {
+    const { lead, deal } = req.body || {};
+    if (!lead || typeof lead !== 'object' || !lead.id) {
+      return res.status(400).json({ success: false, error: 'Lead inválido' });
+    }
+
+    const current = readStore();
+    const leads = Array.isArray(current.leads) ? [...current.leads] : [];
+    const idx = leads.findIndex((l: any) => l.id === lead.id);
+
+    if (idx >= 0) {
+      leads[idx] = { ...leads[idx], ...lead };
+    } else {
+      leads.unshift(lead);
+    }
+    current.leads = leads;
+
+    if (deal && typeof deal === 'object' && deal.id) {
+      const deals = Array.isArray(current.deals) ? [...current.deals] : [];
+      const dIdx = deals.findIndex((d: any) => d.id === deal.id || (deal.leadId && d.leadId === deal.leadId));
+      if (dIdx >= 0) {
+        deals[dIdx] = { ...deals[dIdx], ...deal };
+      } else {
+        deals.unshift(deal);
+      }
+      current.deals = deals;
+    }
+
+    current.lastUpdated = Date.now();
+    const saved = writeStore(current);
+    if (!saved) {
+      return res.status(500).json({ success: false, error: 'Erro ao gravar lead no disco' });
+    }
+
+    res.json({
+      success: true,
+      lead: idx >= 0 ? leads[idx] : lead,
+      lastUpdated: current.lastUpdated
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Erro interno ao salvar lead' });
+  }
+});
+
+// Dedicated endpoint to delete a lead immediately from disk
+app.delete('/api/crm/lead/:id', requireAuth, (req, res) => {
+  try {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'ID inválido' });
+    }
+
+    const current = readStore();
+    current.leads = Array.isArray(current.leads) ? current.leads.filter((l: any) => l.id !== id) : [];
+    current.deals = Array.isArray(current.deals) ? current.deals.filter((d: any) => d.leadId !== id) : [];
+    current.lastUpdated = Date.now();
+
+    const saved = writeStore(current);
+    if (!saved) {
+      return res.status(500).json({ success: false, error: 'Erro ao remover lead do disco' });
+    }
+
+    res.json({
+      success: true,
+      lastUpdated: current.lastUpdated
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Erro interno ao remover lead' });
+  }
+});
+
 // Dedicated endpoint to save/update a single proposta immediately and reliably to disk
 app.post('/api/crm/proposta', requireAuth, (req, res) => {
   try {
