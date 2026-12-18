@@ -17,6 +17,7 @@ import { UsersModal } from './components/UsersModal';
 import { EmailModal } from './components/EmailModal';
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { ToastContainer } from './components/ToastContainer';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ShieldAlert } from 'lucide-react';
 import { hasUserPermission } from './types/crm';
 
@@ -83,12 +84,9 @@ function MainApp() {
   if (!currentUser) {
     return (
       <>
-        <LoginScreen onOpenSupabase={() => setIsSupabaseModalOpen(true)} />
-        <SupabaseModal
-          isOpen={isSupabaseModalOpen}
-          onClose={() => setIsSupabaseModalOpen(false)}
-        />
+        <LoginScreen />
         <ToastContainer />
+        <OfflineIndicator />
       </>
     );
   }
@@ -207,6 +205,7 @@ function MainApp() {
       />
 
       <ToastContainer />
+      <OfflineIndicator />
     </div>
   );
 }

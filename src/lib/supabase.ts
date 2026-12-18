@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { SupabaseConfig, Lead, Cliente, Deal, Produto, Proposta, Visita, Atividade, EmpresaConfig } from '../types/crm';
+import { getAuthHeaders, getAuthToken } from './authToken';
 
 const CONFIG_STORAGE_KEY = 'crm_supabase_config_v1';
 
@@ -35,14 +36,16 @@ export function getSupabaseConfig(): SupabaseConfig {
 export function saveSupabaseConfig(cfg: SupabaseConfig) {
   localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(cfg));
   cachedClient = null; // force re-creation
-  // Also persist to backend server so all computers and browsers get the config automatically!
-  try {
-    fetch('/api/crm/supabase-config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(cfg)
-    }).catch(() => {});
-  } catch {}
+  // Also persist to backend server when authenticated so all computers get the config
+  if (getAuthToken()) {
+    try {
+      fetch('/api/crm/supabase-config', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(cfg)
+      }).catch(() => {});
+    } catch {}
+  }
 }
 
 let cachedClient: SupabaseClient | null = null;

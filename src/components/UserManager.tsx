@@ -57,6 +57,8 @@ export const UserManager: React.FC<UserManagerProps> = ({ onClose, isModal = fal
   const [ativo, setAtivo] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [savingUser, setSavingUser] = useState(false);
 
   // Granular module permissions state
   const [permissoes, setPermissoes] = useState<UserPermissions>({
@@ -109,7 +111,7 @@ export const UserManager: React.FC<UserManagerProps> = ({ onClose, isModal = fal
     setIsEditingId(u.id);
     setNome(u.nome || '');
     setUser(u.user || '');
-    setSenha(u.pass || u.senha || '');
+    setSenha('');
     setEmail(u.email || '');
     setCargo(u.cargo || '');
     setTelefone(u.telefone || '');
@@ -128,16 +130,18 @@ export const UserManager: React.FC<UserManagerProps> = ({ onClose, isModal = fal
 
   const generateRandomPassword = () => {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$';
+    const randomBytes = new Uint32Array(10);
+    window.crypto.getRandomValues(randomBytes);
     let result = '';
-    for (let i = 0; i < 8; i++) {
-      result += chars.charAt(Math.floor(Math.random() * chars.length));
+    for (let i = 0; i < randomBytes.length; i++) {
+      result += chars.charAt(randomBytes[i] % chars.length);
     }
     setSenha(result);
     setShowPassword(true);
-    addToast('Senha gerada com sucesso!', 'info');
+    addToast('Senha forte gerada com sucesso!', 'info');
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!nome.trim()) {
@@ -148,12 +152,18 @@ export const UserManager: React.FC<UserManagerProps> = ({ onClose, isModal = fal
       addToast('Informe o login/usuário.', 'error');
       return;
     }
-    if (!senha.trim()) {
-      addToast('Informe uma senha de acesso.', 'error');
+
+    const trimmedPass = senha.trim();
+    if (!isEditingId && trimmedPass.length < 6) {
+      addToast('Informe uma senha de acesso com pelo menos 6 caracteres.', 'error');
+      return;
+    }
+    if (isEditingId && trimmedPass.length > 0 && trimmedPass.length < 6) {
+      addToast('A nova senha deve ter pelo menos 6 caracteres.', 'error');
       return;
     }
 
-    // Check duplicate username if new user
+    // Check duplicate username
     const cleanUser = user.trim().toLowerCase();
     const existing = users.find(u => u.user.toLowerCase() === cleanUser && u.id !== isEditingId);
     if (existing) {
@@ -161,24 +171,29 @@ export const UserManager: React.FC<UserManagerProps> = ({ onClose, isModal = fal
       return;
     }
 
-    saveUser({
-      id: isEditingId || undefined,
-      nome: nome.trim(),
-      user: cleanUser,
-      pass: senha.trim(),
-      senha: senha.trim(),
-      email: email.trim(),
-      cargo: cargo.trim(),
-      telefone: telefone.trim(),
-      role,
-      ativo,
-      permissoes
-    });
-
-    handleResetForm();
+    setSavingUser(true);
+    try {
+      const ok = await saveUser({
+        id: isEditingId || undefined,
+        nome: nome.trim(),
+        user: cleanUser,
+        ...(trimmedPass ? { pass: trimmedPass, senha: trimmedPass } : {}),
+        email: email.trim(),
+        cargo: cargo.trim(),
+        telefone: telefone.trim(),
+        role,
+        ativo,
+        permissoes
+      });
+      if (ok) {
+        handleResetForm();
+      }
+    } finally {
+      setSavingUser(false);
+    }
   };
 
-  const handleDelete = (u: UserAccount) => {
+  const handleDelete = async (u: UserAccount) => {
     if (currentUser?.id === u.id) {
       addToast('Você não pode excluir o usuário conectado no momento.', 'error');
       return;
@@ -187,9 +202,12 @@ export const UserManager: React.FC<UserManagerProps> = ({ onClose, isModal = fal
       addToast('O sistema precisa de pelo menos 1 usuário cadastrado.', 'error');
       return;
     }
-    if (confirm(`Tem certeza que deseja excluir o acesso de "${u.nome || u.user}"?`)) {
-      deleteUser(u.id);
+    if (confirmDeleteId !== u.id) {
+      setConfirmDeleteId(u.id);
+      return;
     }
+    setConfirmDeleteId(null);
+    await deleteUser(u.id);
   };
 
   // Filter users by search term
@@ -320,7 +338,9 @@ export const UserManager: React.FC<UserManagerProps> = ({ onClose, isModal = fal
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-zinc-300 font-semibold">
-                Senha de Acesso <span className="text-rose-400">*</span>
+                {isEditingId ? 'Nova Senha (opcional)' : (
+                  <>Senha de Acesso <span className="text-rose-400">*</span></>
+                )}
               </label>
               <button
                 type="button"
@@ -334,10 +354,12 @@ export const UserManager: React.FC<UserManagerProps> = ({ onClose, isModal = fal
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
-                required
+                required={!isEditingId}
+                minLength={!isEditingId ? 6 : undefined}
                 value={senha}
                 onChange={e => setSenha(e.target.value)}
-                placeholder="••••••••"
+                placeholder={isEditingId ? 'Deixe em branco para manter' : 'Mínimo 6 caracteres'}
+                autoComplete="new-password"
                 className="w-full px-3 py-2 pr-10 bg-zinc-950 border border-zinc-800 rounded-lg text-zinc-100 font-mono focus:outline-none focus:border-[#3ecf8e]"
               />
               <button
@@ -519,10 +541,17 @@ export const UserManager: React.FC<UserManagerProps> = ({ onClose, isModal = fal
           )}
           <button
             type="submit"
-            className="px-5 py-2 rounded-lg bg-[#3ecf8e] hover:bg-[#34b27b] text-black font-bold text-xs shadow-sm transition-colors flex items-center gap-2"
+            disabled={savingUser}
+            className="px-5 py-2 rounded-lg bg-[#3ecf8e] hover:bg-[#34b27b] disabled:opacity-60 text-black font-bold text-xs shadow-sm transition-colors flex items-center gap-2"
           >
             <CheckCircle2 className="w-4 h-4" />
-            <span>{isEditingId ? 'Salvar Alterações do Usuário' : 'Cadastrar Usuário com Permissões'}</span>
+            <span>
+              {savingUser
+                ? 'Salvando...'
+                : isEditingId
+                ? 'Salvar Alterações do Usuário'
+                : 'Cadastrar Usuário com Permissões'}
+            </span>
           </button>
         </div>
       </form>
@@ -675,15 +704,34 @@ export const UserManager: React.FC<UserManagerProps> = ({ onClose, isModal = fal
                       <span>Editar</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(u)}
-                      disabled={isCurrentUser || users.length <= 1}
-                      className="p-1.5 rounded-lg bg-zinc-900 hover:bg-rose-950 text-zinc-400 hover:text-rose-300 border border-zinc-800 transition-colors disabled:opacity-30 disabled:hover:bg-zinc-900 disabled:hover:text-zinc-400"
-                      title={isCurrentUser ? 'Não é possível excluir seu próprio usuário' : 'Excluir usuário'}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {confirmDeleteId === u.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(u)}
+                          className="px-2 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors"
+                        >
+                          Confirmar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-semibold transition-colors"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(u)}
+                        disabled={isCurrentUser || users.length <= 1}
+                        className="p-1.5 rounded-lg bg-zinc-900 hover:bg-rose-950 text-zinc-400 hover:text-rose-300 border border-zinc-800 transition-colors disabled:opacity-30 disabled:hover:bg-zinc-900 disabled:hover:text-zinc-400"
+                        title={isCurrentUser ? 'Não é possível excluir seu próprio usuário' : 'Excluir usuário'}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );

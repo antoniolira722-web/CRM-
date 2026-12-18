@@ -1,9 +1,6 @@
 import { EmpresaConfig, Produto, Lead, Cliente, Deal, Proposta, Atividade, Visita, UserAccount } from '../types/crm';
 
-export const DEFAULT_USERS: UserAccount[] = [
-  { id: 'u1', nome: 'Administrador', user: 'admin', pass: 'admin123', role: 'admin' },
-  { id: 'u2', nome: 'Consultor Comercial', user: 'vendas', pass: 'vendas123', role: 'user' }
-];
+export const DEFAULT_USERS: UserAccount[] = [];
 
 export const DEFAULT_EMPRESA: EmpresaConfig = {
   razaoSocial: 'FERA SISTEMA DO BRASIL',

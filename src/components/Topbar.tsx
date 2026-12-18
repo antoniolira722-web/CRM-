@@ -18,6 +18,7 @@ import {
   Palette
 } from 'lucide-react';
 import { THEME_OPTIONS } from '../types/crm';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
   onToggleMobileMenu: () => void;
@@ -115,6 +116,9 @@ export const Topbar: React.FC<Props> = ({
           </span>
           <span className={`w-2 h-2 rounded-full ${isSyncing ? 'bg-sky-400 animate-pulse' : isServerConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
         </button>
+
+        {/* Install App (PC & Mobile PWA) Button */}
+        <PWAInstallButton variant="topbar" />
 
         {/* Theme / Colors Button */}
         <button

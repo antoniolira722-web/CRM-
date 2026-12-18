@@ -22,6 +22,7 @@ import {
   Palette
 } from 'lucide-react';
 import { THEME_OPTIONS } from '../types/crm';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
   isOpenMobile: boolean;
@@ -248,6 +249,8 @@ export const Sidebar: React.FC<Props> = ({
               </span>
             </div>
           )}
+
+          <PWAInstallButton variant="sidebar" />
 
           <button
             id="btn-sidebar-backup-principal"

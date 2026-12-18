@@ -1,7 +1,8 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -33,10 +34,7 @@ function getInitialStore() {
       anonKey: envKey,
       enabled: Boolean(envUrl && envKey)
     },
-    users: [
-      { id: 'u1', nome: 'Administrador', user: 'admin', pass: 'admin123', role: 'admin' },
-      { id: 'u2', nome: 'Consultor Comercial', user: 'vendas', pass: 'vendas123', role: 'user' }
-    ],
+    users: [],
     empresa: {
       razaoSocial: 'FERA SISTEMA DO BRASIL',
       nomeFantasia: 'FERA SISTEMA DO BRASIL — LINX/TOTVS',
@@ -560,29 +558,691 @@ function writeStore(data: any): boolean {
   }
 }
 
-// Ensure store is initialized on startup
-readStore();
+// ==========================================
+// AUTHENTICATION, HASHING & SESSION SECURITY
+// ==========================================
+
+const SESSION_SECRET =
+  (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
+    ? process.env.SESSION_SECRET.trim()
+    : crypto.randomBytes(32).toString('hex'));
+
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 horas
+const revokedTokens = new Map<string, number>();
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+const LOGIN_MAX_ATTEMPTS = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+
+interface AuthTokenPayload {
+  uid: string;
+  user: string;
+  role: string;
+  jti: string;
+  iat: number;
+  exp: number;
+}
+
+interface AuthenticatedRequest extends Request {
+  authUser?: any;
+  authPayload?: AuthTokenPayload;
+}
+
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+function verifyPassword(password: string, storedHash?: string): boolean {
+  if (!storedHash || typeof storedHash !== 'string' || !storedHash.startsWith('scrypt:')) {
+    return false;
+  }
+  const parts = storedHash.split(':');
+  if (parts.length !== 3) return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function verifySecretString(candidate: string, expected: string): boolean {
+  const hashA = crypto.createHash('sha256').update(candidate).digest();
+  const hashB = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function base64UrlEncode(input: Buffer | string): string {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+function base64UrlDecode(input: string): string {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  return Buffer.from(normalized + pad, 'base64').toString('utf8');
+}
+
+function signSessionToken(user: { id: string; user: string; role: string }): string {
+  const now = Date.now();
+  const payload: AuthTokenPayload = {
+    uid: user.id,
+    user: user.user,
+    role: user.role,
+    jti: crypto.randomBytes(16).toString('hex'),
+    iat: now,
+    exp: now + SESSION_TTL_MS
+  };
+  const headerPart = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payloadPart = base64UrlEncode(JSON.stringify(payload));
+  const data = `${headerPart}.${payloadPart}`;
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest();
+  return `${data}.${base64UrlEncode(sig)}`;
+}
+
+function verifySessionToken(token: string): AuthTokenPayload | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [headerPart, payloadPart, sigPart] = parts;
+  const data = `${headerPart}.${payloadPart}`;
+  try {
+    const expectedSig = base64UrlEncode(
+      crypto.createHmac('sha256', SESSION_SECRET).update(data).digest()
+    );
+    const sigBuf = Buffer.from(sigPart);
+    const expBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return null;
+    }
+    const payload = JSON.parse(base64UrlDecode(payloadPart)) as AuthTokenPayload;
+    if (!payload?.uid || !payload?.jti || !payload?.exp) return null;
+    if (payload.exp <= Date.now()) return null;
+    if (revokedTokens.has(payload.jti)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function pruneSecurityMaps() {
+  const now = Date.now();
+  for (const [jti, exp] of revokedTokens.entries()) {
+    if (exp <= now) revokedTokens.delete(jti);
+  }
+  for (const [ip, rec] of loginAttempts.entries()) {
+    if (rec.resetAt <= now) loginAttempts.delete(ip);
+  }
+}
+
+function getEnvAdminConfig() {
+  const passcode = (process.env.ADMIN_PASSCODE || '').trim();
+  const username = (process.env.ADMIN_USER || 'admin').trim().toLowerCase() || 'admin';
+  return { passcode, username };
+}
+
+function sanitizeUser(u: any) {
+  if (!u || typeof u !== 'object') return null;
+  return {
+    id: String(u.id || ''),
+    nome: String(u.nome || u.user || ''),
+    user: String(u.user || '').toLowerCase(),
+    email: u.email ? String(u.email) : '',
+    cargo: u.cargo ? String(u.cargo) : '',
+    telefone: u.telefone ? String(u.telefone) : '',
+    role: u.role || 'user',
+    ativo: u.ativo !== false,
+    permissoes: u.permissoes || undefined,
+    criadoEm: u.criadoEm || undefined
+  };
+}
+
+function migrateLegacyUsersInStore(store: any): any {
+  if (!Array.isArray(store.users)) {
+    store.users = [];
+    return store;
+  }
+  let changed = false;
+  store.users = store.users.map((u: any) => {
+    if (!u || typeof u !== 'object') return u;
+    const rawPass = typeof u.pass === 'string' && u.pass.trim()
+      ? u.pass.trim()
+      : typeof u.senha === 'string' && u.senha.trim()
+        ? u.senha.trim()
+        : '';
+    if (!u.passwordHash && rawPass) {
+      changed = true;
+      const copy = { ...u, passwordHash: hashPassword(rawPass) };
+      delete copy.pass;
+      delete copy.senha;
+      return copy;
+    }
+    if ('pass' in u || 'senha' in u) {
+      changed = true;
+      const copy = { ...u };
+      delete copy.pass;
+      delete copy.senha;
+      return copy;
+    }
+    return u;
+  });
+
+  if (changed) {
+    writeStore(store);
+  }
+  return store;
+}
+
+function hasConfiguredAdminInStore(store: any): boolean {
+  if (!Array.isArray(store.users)) return false;
+  return store.users.some(
+    (u: any) =>
+      u &&
+      u.ativo !== false &&
+      u.role === 'admin' &&
+      typeof u.passwordHash === 'string' &&
+      u.passwordHash.startsWith('scrypt:')
+  );
+}
+
+function needsFirstRunSetup(store: any): boolean {
+  const { passcode } = getEnvAdminConfig();
+  if (passcode) return false;
+  return !hasConfiguredAdminInStore(store);
+}
+
+function extractBearerToken(req: Request): string | null {
+  const auth = req.headers.authorization;
+  if (!auth || typeof auth !== 'string') return null;
+  if (!auth.startsWith('Bearer ')) return null;
+  return auth.slice(7).trim() || null;
+}
+
+function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const token = extractBearerToken(req);
+  if (!token) {
+    return res.status(401).json({ success: false, error: 'Autenticação necessária. Faça login para continuar.' });
+  }
+
+  const payload = verifySessionToken(token);
+  if (!payload) {
+    return res.status(401).json({ success: false, error: 'Sessão inválida ou expirada. Faça login novamente.' });
+  }
+
+  const store = migrateLegacyUsersInStore(readStore());
+  const { passcode, username } = getEnvAdminConfig();
+
+  if (payload.uid === 'env-admin' && passcode) {
+    req.authUser = {
+      id: 'env-admin',
+      nome: 'Administrador',
+      user: username,
+      role: 'admin',
+      ativo: true
+    };
+    req.authPayload = payload;
+    return next();
+  }
+
+  const found = (store.users || []).find((u: any) => u.id === payload.uid);
+  if (!found || found.ativo === false) {
+    return res.status(401).json({ success: false, error: 'Usuário inativo ou não encontrado.' });
+  }
+
+  req.authUser = found;
+  req.authPayload = payload;
+  next();
+}
+
+function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const role = req.authUser?.role;
+  if (role !== 'admin' && role !== 'gerente') {
+    return res.status(403).json({ success: false, error: 'Acesso restrito a administradores.' });
+  }
+  next();
+}
+
+function getClientIp(req: Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+function checkRateLimit(ip: string): { allowed: boolean; retryMinutes?: number } {
+  pruneSecurityMaps();
+  const now = Date.now();
+  const rec = loginAttempts.get(ip);
+  if (!rec || rec.resetAt <= now) {
+    return { allowed: true };
+  }
+  if (rec.count >= LOGIN_MAX_ATTEMPTS) {
+    const retryMinutes = Math.max(1, Math.ceil((rec.resetAt - now) / 60000));
+    return { allowed: false, retryMinutes };
+  }
+  return { allowed: true };
+}
+
+function recordFailedLogin(ip: string) {
+  const now = Date.now();
+  const rec = loginAttempts.get(ip);
+  if (!rec || rec.resetAt <= now) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+  } else {
+    rec.count += 1;
+    loginAttempts.set(ip, rec);
+  }
+}
+
+function clearFailedLogins(ip: string) {
+  loginAttempts.delete(ip);
+}
+
+// Ensure store is initialized and any legacy plaintext users are migrated to scrypt hashes
+migrateLegacyUsersInStore(readStore());
 
 // ==========================================
 // API ROUTES
 // ==========================================
 
-// Healthcheck
-app.get('/api/health', (req, res) => {
+// Healthcheck (public)
+app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: Date.now() });
 });
 
-// Get current state of CRM data (accessible to any device/browser)
-app.get('/api/crm/data', (req, res) => {
-  const store = readStore();
+// Public auth status + non-sensitive branding for Login screen
+app.get('/api/auth/status', (_req, res) => {
+  const store = migrateLegacyUsersInStore(readStore());
+  const { passcode } = getEnvAdminConfig();
   res.json({
     success: true,
-    data: store
+    needsSetup: needsFirstRunSetup(store),
+    hasEnvAdmin: Boolean(passcode),
+    empresa: {
+      nomeFantasia: store.empresa?.nomeFantasia || 'FERA SISTEMA DO BRASIL',
+      slogan: store.empresa?.slogan || 'Sistemas para Postos e Conveniências',
+      logo: store.empresa?.logo || ''
+    }
   });
 });
 
-// Lightweight check for updates
-app.get('/api/crm/status', (req, res) => {
+// One-time First-Run Admin Setup (locks permanently once claimed or if ADMIN_PASSCODE is set)
+app.post('/api/auth/setup', (req, res) => {
+  try {
+    const store = migrateLegacyUsersInStore(readStore());
+    if (!needsFirstRunSetup(store)) {
+      return res.status(403).json({
+        success: false,
+        error: 'O administrador inicial já foi configurado. Faça login com suas credenciais.'
+      });
+    }
+
+    const { nome, user, pass } = req.body || {};
+    const cleanUser = String(user || 'admin').trim().toLowerCase();
+    const cleanNome = String(nome || 'Administrador').trim();
+    const rawPass = String(pass || '');
+
+    if (!/^[a-z0-9._-]{3,40}$/.test(cleanUser)) {
+      return res.status(400).json({
+        success: false,
+        error: 'O login deve ter entre 3 e 40 caracteres (letras, números, ponto, traço ou sublinhado).'
+      });
+    }
+    if (rawPass.length < 6) {
+      return res.status(400).json({
+        success: false,
+        error: 'A senha do administrador deve ter pelo menos 6 caracteres.'
+      });
+    }
+
+    const adminUser = {
+      id: 'u_admin_' + crypto.randomBytes(4).toString('hex'),
+      nome: cleanNome || 'Administrador',
+      user: cleanUser,
+      passwordHash: hashPassword(rawPass),
+      role: 'admin',
+      ativo: true,
+      criadoEm: new Date().toISOString()
+    };
+
+    store.users = Array.isArray(store.users)
+      ? [adminUser, ...store.users.filter((u: any) => u.user?.toLowerCase() !== cleanUser)]
+      : [adminUser];
+    store.lastUpdated = Date.now();
+
+    if (!writeStore(store)) {
+      return res.status(500).json({ success: false, error: 'Erro ao salvar credenciais no servidor.' });
+    }
+
+    const token = signSessionToken(adminUser);
+    res.json({
+      success: true,
+      token,
+      user: sanitizeUser(adminUser)
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Erro ao configurar administrador.' });
+  }
+});
+
+// Login route (rate-limited, scrypt + timingSafeEqual)
+app.post('/api/auth/login', (req, res) => {
+  try {
+    const ip = getClientIp(req);
+    const rate = checkRateLimit(ip);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        success: false,
+        error: `Muitas tentativas inválidas. Aguarde ${rate.retryMinutes} minuto(s) e tente novamente.`
+      });
+    }
+
+    const { user, pass } = req.body || {};
+    const cleanUser = String(user || '').trim().toLowerCase();
+    const rawPass = String(pass || '');
+
+    if (!cleanUser || !rawPass) {
+      return res.status(400).json({ success: false, error: 'Informe usuário e senha.' });
+    }
+
+    const store = migrateLegacyUsersInStore(readStore());
+    const { passcode, username } = getEnvAdminConfig();
+
+    // process.env.ADMIN_PASSCODE sempre sobrescreve qualquer senha local para o usuário administrador configurado
+    if (passcode && cleanUser === username) {
+      if (verifySecretString(rawPass, passcode)) {
+        clearFailedLogins(ip);
+        const existingAdmin = (store.users || []).find(
+          (u: any) => u.user?.toLowerCase() === cleanUser && u.role === 'admin'
+        );
+        const adminAccount = existingAdmin
+          ? { ...existingAdmin, ativo: true }
+          : { id: 'env-admin', nome: 'Administrador', user: username, role: 'admin', ativo: true };
+        const token = signSessionToken(adminAccount);
+        return res.json({
+          success: true,
+          token,
+          user: sanitizeUser(adminAccount)
+        });
+      }
+      recordFailedLogin(ip);
+      return res.status(401).json({ success: false, error: 'Usuário ou senha incorretos.' });
+    }
+
+    const found = (store.users || []).find((u: any) => String(u.user || '').toLowerCase() === cleanUser);
+    if (!found || !verifyPassword(rawPass, found.passwordHash)) {
+      recordFailedLogin(ip);
+      return res.status(401).json({ success: false, error: 'Usuário ou senha incorretos.' });
+    }
+
+    if (found.ativo === false) {
+      return res.status(403).json({
+        success: false,
+        error: 'Este usuário está inativo/bloqueado. Entre em contato com o administrador.'
+      });
+    }
+
+    clearFailedLogins(ip);
+    const token = signSessionToken(found);
+    res.json({
+      success: true,
+      token,
+      user: sanitizeUser(found)
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Erro interno no login.' });
+  }
+});
+
+// Logout route (revokes current Bearer token)
+app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
+  if (req.authPayload?.jti) {
+    revokedTokens.set(req.authPayload.jti, req.authPayload.exp);
+  }
+  res.json({ success: true });
+});
+
+// Current authenticated user info
+app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
+  res.json({ success: true, user: sanitizeUser(req.authUser) });
+});
+
+// Change own password
+app.post('/api/auth/change-password', requireAuth, (req: AuthenticatedRequest, res) => {
+  try {
+    const { oldPassword, newPassword } = req.body || {};
+    const oldPass = String(oldPassword || '');
+    const newPass = String(newPassword || '');
+
+    if (newPass.length < 6) {
+      return res.status(400).json({ success: false, error: 'A nova senha deve ter no mínimo 6 caracteres.' });
+    }
+    if (req.authUser?.id === 'env-admin') {
+      return res.status(400).json({
+        success: false,
+        error: 'A senha do administrador está definida por variável de ambiente (ADMIN_PASSCODE).'
+      });
+    }
+
+    const store = migrateLegacyUsersInStore(readStore());
+    const idx = (store.users || []).findIndex((u: any) => u.id === req.authUser?.id);
+    if (idx < 0) {
+      return res.status(404).json({ success: false, error: 'Usuário não encontrado.' });
+    }
+
+    if (!verifyPassword(oldPass, store.users[idx].passwordHash)) {
+      return res.status(401).json({ success: false, error: 'Senha atual incorreta.' });
+    }
+
+    store.users[idx].passwordHash = hashPassword(newPass);
+    delete store.users[idx].pass;
+    delete store.users[idx].senha;
+    store.lastUpdated = Date.now();
+    writeStore(store);
+
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Erro ao alterar senha.' });
+  }
+});
+
+// List users (admin/gerente only, sanitized)
+app.get('/api/auth/users', requireAuth, requireAdmin, (_req, res) => {
+  const store = migrateLegacyUsersInStore(readStore());
+  res.json({
+    success: true,
+    users: (store.users || []).map(sanitizeUser).filter(Boolean)
+  });
+});
+
+// Create or update user (admin/gerente only, password hashed on server)
+app.post('/api/auth/users', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body || {};
+    const cleanUser = String(body.user || '').trim().toLowerCase();
+    const cleanNome = String(body.nome || cleanUser).trim();
+    const rawPass = String(body.pass || body.senha || '').trim();
+    const validRoles = ['admin', 'gerente', 'vendedor', 'operador', 'user'];
+    const targetRole = validRoles.includes(body.role) ? body.role : 'vendedor';
+
+    if (!/^[a-z0-9._-]{3,40}$/.test(cleanUser)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Login inválido. Use 3 a 40 caracteres (letras, números, ponto, traço ou sublinhado).'
+      });
+    }
+
+    const store = migrateLegacyUsersInStore(readStore());
+    const users = Array.isArray(store.users) ? [...store.users] : [];
+
+    const duplicate = users.find((u: any) => u.user?.toLowerCase() === cleanUser && u.id !== body.id);
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        error: `O login "${cleanUser}" já está em uso por outro colaborador.`
+      });
+    }
+
+    if (body.id) {
+      const idx = users.findIndex((u: any) => u.id === body.id);
+      if (idx < 0) {
+        return res.status(404).json({ success: false, error: 'Usuário não encontrado.' });
+      }
+      if (rawPass && rawPass.length < 6) {
+        return res.status(400).json({ success: false, error: 'A nova senha deve ter no mínimo 6 caracteres.' });
+      }
+      const existing = users[idx];
+      users[idx] = {
+        ...existing,
+        nome: cleanNome,
+        user: cleanUser,
+        email: body.email !== undefined ? String(body.email).trim() : existing.email || '',
+        cargo: body.cargo !== undefined ? String(body.cargo).trim() : existing.cargo || '',
+        telefone: body.telefone !== undefined ? String(body.telefone).trim() : existing.telefone || '',
+        role: targetRole,
+        ativo: body.ativo !== undefined ? Boolean(body.ativo) : existing.ativo !== false,
+        permissoes: body.permissoes ?? existing.permissoes,
+        passwordHash: rawPass ? hashPassword(rawPass) : existing.passwordHash
+      };
+      delete users[idx].pass;
+      delete users[idx].senha;
+    } else {
+      if (rawPass.length < 6) {
+        return res.status(400).json({
+          success: false,
+          error: 'Informe uma senha com pelo menos 6 caracteres para o novo usuário.'
+        });
+      }
+      users.push({
+        id: 'u_' + crypto.randomBytes(6).toString('hex'),
+        nome: cleanNome,
+        user: cleanUser,
+        passwordHash: hashPassword(rawPass),
+        email: String(body.email || '').trim(),
+        cargo: String(body.cargo || '').trim(),
+        telefone: String(body.telefone || '').trim(),
+        role: targetRole,
+        ativo: body.ativo !== false,
+        permissoes: body.permissoes,
+        criadoEm: new Date().toISOString()
+      });
+    }
+
+    store.users = users;
+    store.lastUpdated = Date.now();
+    if (!writeStore(store)) {
+      return res.status(500).json({ success: false, error: 'Erro ao gravar usuário no servidor.' });
+    }
+
+    res.json({
+      success: true,
+      users: users.map(sanitizeUser).filter(Boolean)
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Erro ao salvar usuário.' });
+  }
+});
+
+// Toggle user active status (admin/gerente only)
+app.post('/api/auth/users/:id/toggle', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
+  try {
+    const { id } = req.params;
+    if (req.authUser?.id === id) {
+      return res.status(400).json({ success: false, error: 'Você não pode bloquear o seu próprio usuário.' });
+    }
+
+    const store = migrateLegacyUsersInStore(readStore());
+    const users = Array.isArray(store.users) ? [...store.users] : [];
+    const idx = users.findIndex((u: any) => u.id === id);
+    if (idx < 0) {
+      return res.status(404).json({ success: false, error: 'Usuário não encontrado.' });
+    }
+
+    const target = users[idx];
+    const nextActive = target.ativo === false;
+    if (!nextActive && target.role === 'admin') {
+      const otherActiveAdmins = users.filter((u: any) => u.id !== id && u.role === 'admin' && u.ativo !== false);
+      if (otherActiveAdmins.length === 0 && !getEnvAdminConfig().passcode) {
+        return res.status(400).json({ success: false, error: 'É necessário manter ao menos um administrador ativo.' });
+      }
+    }
+
+    users[idx] = { ...target, ativo: nextActive };
+    store.users = users;
+    store.lastUpdated = Date.now();
+    writeStore(store);
+
+    res.json({
+      success: true,
+      users: users.map(sanitizeUser).filter(Boolean)
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Erro ao alterar status do usuário.' });
+  }
+});
+
+// Delete user (admin/gerente only)
+app.delete('/api/auth/users/:id', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
+  try {
+    const { id } = req.params;
+    if (req.authUser?.id === id) {
+      return res.status(400).json({ success: false, error: 'Você não pode excluir o usuário conectado.' });
+    }
+
+    const store = migrateLegacyUsersInStore(readStore());
+    const users = Array.isArray(store.users) ? [...store.users] : [];
+    const target = users.find((u: any) => u.id === id);
+    if (!target) {
+      return res.status(404).json({ success: false, error: 'Usuário não encontrado.' });
+    }
+
+    if (target.role === 'admin') {
+      const otherActiveAdmins = users.filter((u: any) => u.id !== id && u.role === 'admin' && u.ativo !== false);
+      if (otherActiveAdmins.length === 0 && !getEnvAdminConfig().passcode) {
+        return res.status(400).json({ success: false, error: 'Não é possível remover o último administrador ativo.' });
+      }
+    }
+
+    const remaining = users.filter((u: any) => u.id !== id);
+    store.users = remaining;
+    store.lastUpdated = Date.now();
+    writeStore(store);
+
+    res.json({
+      success: true,
+      users: remaining.map(sanitizeUser).filter(Boolean)
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Erro ao excluir usuário.' });
+  }
+});
+
+// Get current state of CRM data (requires valid login; never exposes password hashes)
+app.get('/api/crm/data', requireAuth, (req: AuthenticatedRequest, res) => {
+  const store = migrateLegacyUsersInStore(readStore());
+  const isAdmin = req.authUser?.role === 'admin' || req.authUser?.role === 'gerente';
+  const safeData = {
+    ...store,
+    users: isAdmin ? (store.users || []).map(sanitizeUser).filter(Boolean) : []
+  };
+  res.json({
+    success: true,
+    data: safeData
+  });
+});
+
+// Lightweight check for updates (requires valid login)
+app.get('/api/crm/status', requireAuth, (_req, res) => {
   const store = readStore();
   res.json({
     success: true,
@@ -594,15 +1254,15 @@ app.get('/api/crm/status', (req, res) => {
   });
 });
 
-// Save updated state of CRM data (persists globally for all browsers & computers)
-app.post('/api/crm/data', (req, res) => {
+// Save updated state of CRM data (requires valid login; never allows overwriting users/credentials via generic sync)
+app.post('/api/crm/data', requireAuth, (req, res) => {
   try {
     const incoming = req.body;
     if (!incoming || typeof incoming !== 'object') {
       return res.status(400).json({ success: false, error: 'Dados inválidos' });
     }
 
-    const current = readStore();
+    const current = migrateLegacyUsersInStore(readStore());
 
     // Safeguard propostas: If server already has proposals and incoming sends empty array or undefined, preserve existing proposals
     let safePropostas = current.propostas || [];
@@ -612,9 +1272,14 @@ app.post('/api/crm/data', (req, res) => {
       safePropostas = [];
     }
 
+    // Never allow generic data sync to overwrite user credentials or Supabase config
+    const { users: _ignoredUsers, supabaseConfig: _ignoredSupabase, ...safeIncoming } = incoming;
+
     const updated = {
       ...current,
-      ...incoming,
+      ...safeIncoming,
+      users: current.users,
+      supabaseConfig: current.supabaseConfig,
       propostas: safePropostas,
       lastUpdated: Date.now()
     };
@@ -634,7 +1299,7 @@ app.post('/api/crm/data', (req, res) => {
 });
 
 // Dedicated endpoint to save/update a single proposta immediately and reliably to disk
-app.post('/api/crm/proposta', (req, res) => {
+app.post('/api/crm/proposta', requireAuth, (req, res) => {
   try {
     const { proposta } = req.body || {};
     if (!proposta || typeof proposta !== 'object' || !proposta.id) {
@@ -670,7 +1335,7 @@ app.post('/api/crm/proposta', (req, res) => {
 });
 
 // Dedicated endpoint to delete a proposta immediately and reliably from disk
-app.delete('/api/crm/proposta/:id', (req, res) => {
+app.delete('/api/crm/proposta/:id', requireAuth, (req, res) => {
   try {
     const { id } = req.params;
     if (!id) {
@@ -699,7 +1364,7 @@ app.delete('/api/crm/proposta/:id', (req, res) => {
 });
 
 // Dedicated endpoint to safely batch sync/merge propostas
-app.post('/api/crm/propostas/batch', (req, res) => {
+app.post('/api/crm/propostas/batch', requireAuth, (req, res) => {
   try {
     const { propostas } = req.body || {};
     if (!Array.isArray(propostas)) {
@@ -740,8 +1405,8 @@ app.post('/api/crm/propostas/batch', (req, res) => {
   }
 });
 
-// Save shared Supabase credentials across all computers
-app.post('/api/crm/supabase-config', (req, res) => {
+// Save shared Supabase credentials across all computers (admin only)
+app.post('/api/crm/supabase-config', requireAuth, requireAdmin, (req, res) => {
   try {
     const { url, anonKey, enabled } = req.body || {};
     const current = readStore();
@@ -759,12 +1424,22 @@ app.post('/api/crm/supabase-config', (req, res) => {
   }
 });
 
-// Reset data to defaults
-app.post('/api/crm/reset', (req, res) => {
+// Reset data to defaults (admin only; preserves user accounts)
+app.post('/api/crm/reset', requireAuth, requireAdmin, (_req, res) => {
   try {
-    const initial = getInitialStore();
+    const current = migrateLegacyUsersInStore(readStore());
+    const initial = {
+      ...getInitialStore(),
+      users: current.users || []
+    };
     writeStore(initial);
-    res.json({ success: true, data: initial });
+    res.json({
+      success: true,
+      data: {
+        ...initial,
+        users: (initial.users || []).map(sanitizeUser).filter(Boolean)
+      }
+    });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message });
   }
@@ -773,9 +1448,9 @@ app.post('/api/crm/reset', (req, res) => {
 // ==========================================
 // CONSULTA DE CNPJ (BrasilAPI com fallback para ReceitaWS)
 // ==========================================
-app.get('/api/cnpj/:cnpj', async (req, res) => {
-  const rawCnpj = req.params.cnpj || '';
-  const cleanCnpj = rawCnpj.replace(/\D/g, '');
+app.get('/api/cnpj/:cnpj', requireAuth, async (req, res) => {
+  const rawCnpj = Array.isArray(req.params.cnpj) ? req.params.cnpj[0] : (req.params.cnpj || '');
+  const cleanCnpj = String(rawCnpj).replace(/\D/g, '');
 
   if (cleanCnpj.length !== 14) {
     return res.status(400).json({

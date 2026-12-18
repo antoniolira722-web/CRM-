@@ -1,3 +1,5 @@
+import { getAuthHeaders } from './authToken';
+
 export interface CnpjData {
   cnpj: string;
   cnpjLimpo: string;
@@ -66,7 +68,9 @@ export async function fetchCnpjData(rawCnpj: string): Promise<{ ok: boolean; dat
 
   // 1. Tenta o backend Node.js (/api/cnpj/:cnpj)
   try {
-    const res = await fetch(`/api/cnpj/${clean}`);
+    const res = await fetch(`/api/cnpj/${clean}`, {
+      headers: getAuthHeaders()
+    });
     const contentType = res.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
       const json = await res.json();

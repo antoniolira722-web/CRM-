@@ -5,22 +5,7 @@
     "anonKey": "sb_publishable_cE3o1JJd400fjkToUjZigQ_z1JBFJB3",
     "enabled": true
   },
-  "users": [
-    {
-      "id": "u1",
-      "nome": "Administrador",
-      "user": "admin",
-      "pass": "admin123",
-      "role": "admin"
-    },
-    {
-      "id": "u2",
-      "nome": "Consultor Comercial",
-      "user": "vendas",
-      "pass": "vendas123",
-      "role": "user"
-    }
-  ],
+  "users": [],
   "empresa": {
     "razaoSocial": "FERA SISTEMA DO BRASIL",
     "nomeFantasia": "FERA SISTEMA DO BRASIL — LINX/TOTVS",

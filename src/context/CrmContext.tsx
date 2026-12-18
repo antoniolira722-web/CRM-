@@ -14,7 +14,6 @@ import {
   ThemeId
 } from '../types/crm';
 import {
-  DEFAULT_USERS,
   DEFAULT_EMPRESA,
   DEFAULT_PRODUCTS,
   SEED_LEADS,
@@ -29,13 +28,18 @@ import {
   saveSupabaseConfig,
   pushAllDataToSupabase,
   pullAllDataFromSupabase,
-  testSupabaseConnection,
-  getSupabaseClient
+  testSupabaseConnection
 } from '../lib/supabase';
+import {
+  getAuthToken,
+  setAuthToken,
+  clearAuthToken,
+  getAuthHeaders
+} from '../lib/authToken';
 
 const STORAGE_KEY = 'crm_postos_fera_v5';
-const USERS_KEY = 'crm_postos_users_v5';
-const SESSION_KEY = 'crm_postos_session_v5';
+const LEGACY_USERS_KEY = 'crm_postos_users_v5';
+const LEGACY_SESSION_KEY = 'crm_postos_session_v5';
 
 export interface ToastMessage {
   id: string;
@@ -43,19 +47,30 @@ export interface ToastMessage {
   type: 'success' | 'error' | 'info';
 }
 
+export interface LoginBranding {
+  nomeFantasia: string;
+  slogan: string;
+  logo: string;
+}
+
 interface CrmContextType {
   currentUser: UserAccount | null;
   users: UserAccount[];
   usuarios: UserAccount[];
-  login: (u: string, p: string) => boolean;
+  authNeedsSetup: boolean;
+  authStatusLoading: boolean;
+  hasEnvAdmin: boolean;
+  loginBranding: LoginBranding;
+  login: (u: string, p: string) => Promise<{ ok: boolean; error?: string }>;
+  setupInitialAdmin: (data: { nome: string; user: string; pass: string }) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
-  saveUser: (user: Partial<UserAccount> & { user: string }) => void;
-  addUsuario: (user: Omit<UserAccount, 'id'>) => void;
-  updateUsuario: (id: string, user: Partial<UserAccount>) => void;
-  deleteUser: (id: string) => void;
-  deleteUsuario: (id: string) => void;
-  toggleUserStatus: (id: string) => void;
-  updateMyPassword: (oldP: string, newP: string) => boolean;
+  saveUser: (user: Partial<UserAccount> & { user: string }) => Promise<boolean>;
+  addUsuario: (user: Omit<UserAccount, 'id'>) => Promise<boolean>;
+  updateUsuario: (id: string, user: Partial<UserAccount>) => Promise<boolean>;
+  deleteUser: (id: string) => Promise<boolean>;
+  deleteUsuario: (id: string) => Promise<boolean>;
+  toggleUserStatus: (id: string) => Promise<boolean>;
+  updateMyPassword: (oldP: string, newP: string) => Promise<boolean>;
 
   // Navigation & Search
   activePage: string;
@@ -157,22 +172,16 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     } catch {}
   }, [theme]);
 
-  // Users state
-  const [users, setUsers] = useState<UserAccount[]>(() => {
-    try {
-      const raw = localStorage.getItem(USERS_KEY);
-      if (raw) return JSON.parse(raw);
-    } catch {}
-    return DEFAULT_USERS;
-  });
-
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
-    try {
-      const stored = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
-      if (stored) return JSON.parse(stored);
-    } catch {}
-    // Default to admin user so system never gets stuck on login screen unexpectedly
-    return DEFAULT_USERS[0];
+  // Auth & Users state (sempre exige login; nunca faz auto-login nem grava senha/token no browser)
+  const [users, setUsers] = useState<UserAccount[]>([]);
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [authNeedsSetup, setAuthNeedsSetup] = useState<boolean>(false);
+  const [authStatusLoading, setAuthStatusLoading] = useState<boolean>(true);
+  const [hasEnvAdmin, setHasEnvAdmin] = useState<boolean>(false);
+  const [loginBranding, setLoginBranding] = useState<LoginBranding>({
+    nomeFantasia: DEFAULT_EMPRESA.nomeFantasia,
+    slogan: DEFAULT_EMPRESA.slogan,
+    logo: DEFAULT_EMPRESA.logo || ''
   });
 
   // Main CRM state
@@ -224,17 +233,80 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setToasts(prev => prev.filter(t => t.id !== id));
   }, []);
 
-  // Sincronizar com o Servidor Central (compartilhado entre todos os PCs, navegadores e usuários)
+  const handleUnauthorized = useCallback(() => {
+    clearAuthToken();
+    setCurrentUser(null);
+    setUsers([]);
+    isInitialLoadCompletedRef.current = false;
+    addToast('Sessão expirada. Faça login novamente.', 'error');
+  }, [addToast]);
+
+  // 0. Limpa credenciais/sessões antigas em storage e verifica status de segurança no servidor
+  useEffect(() => {
+    try {
+      localStorage.removeItem(LEGACY_SESSION_KEY);
+      sessionStorage.removeItem(LEGACY_SESSION_KEY);
+      localStorage.removeItem(LEGACY_USERS_KEY);
+      sessionStorage.removeItem(LEGACY_USERS_KEY);
+    } catch {}
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/auth/status');
+        if (res.ok) {
+          const json = await res.json();
+          if (!cancelled && json.success) {
+            setAuthNeedsSetup(Boolean(json.needsSetup));
+            setHasEnvAdmin(Boolean(json.hasEnvAdmin));
+            if (json.empresa) {
+              setLoginBranding({
+                nomeFantasia: json.empresa.nomeFantasia || DEFAULT_EMPRESA.nomeFantasia,
+                slogan: json.empresa.slogan || DEFAULT_EMPRESA.slogan,
+                logo: json.empresa.logo || ''
+              });
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Não foi possível consultar status de autenticação:', err);
+      } finally {
+        if (!cancelled) {
+          setAuthStatusLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Sincronizar com o Servidor Central (somente autenticado)
   const refreshFromServer = useCallback(async () => {
+    if (!getAuthToken()) return;
     try {
       setIsSyncing(true);
-      const res = await fetch('/api/crm/data');
+      const res = await fetch('/api/crm/data', {
+        headers: getAuthHeaders()
+      });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
       if (!res.ok) throw new Error('Servidor não respondeu');
       const json = await res.json();
       if (json.success && json.data) {
         isRemoteUpdatingRef.current = true;
         const d = json.data;
-        if (d.empresa) setEmpresa(d.empresa);
+        if (d.empresa) {
+          setEmpresa(d.empresa);
+          setLoginBranding({
+            nomeFantasia: d.empresa.nomeFantasia || DEFAULT_EMPRESA.nomeFantasia,
+            slogan: d.empresa.slogan || DEFAULT_EMPRESA.slogan,
+            logo: d.empresa.logo || ''
+          });
+        }
         if (d.produtos && Array.isArray(d.produtos) && d.produtos.length) setProdutos(d.produtos);
         if (d.leads && Array.isArray(d.leads)) setLeads(d.leads);
         if (d.clientes && Array.isArray(d.clientes)) setClientes(d.clientes);
@@ -279,9 +351,8 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
         if (d.visitas && Array.isArray(d.visitas)) setVisitas(d.visitas);
         if (d.atividades && Array.isArray(d.atividades)) setAtividades(d.atividades);
-        if (d.users && Array.isArray(d.users) && d.users.length) {
+        if (d.users && Array.isArray(d.users)) {
           setUsers(d.users);
-          try { localStorage.setItem(USERS_KEY, JSON.stringify(d.users)); } catch {}
         }
         if (d.supabaseConfig && (d.supabaseConfig.url || d.supabaseConfig.anonKey)) {
           setSupabaseConfigState(d.supabaseConfig);
@@ -314,10 +385,14 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         isInitialLoadCompletedRef.current = true;
       }, 100);
     }
-  }, []);
+  }, [handleUnauthorized]);
 
-  // 1. Carga inicial e sincronização contínua com polling e eventos de foco
+  // 1. Carga inicial e sincronização contínua (somente após login autenticado)
   useEffect(() => {
+    if (!currentUser || !getAuthToken()) {
+      return;
+    }
+
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       const rawVault = localStorage.getItem('crm_propostas_vault_v1');
@@ -350,9 +425,13 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     // Monitora alterações feitas por outros computadores/navegadores a cada 10 segundos
     const interval = setInterval(async () => {
-      if (document.hidden || saveTimerRef.current || isRemoteUpdatingRef.current) return;
+      if (document.hidden || saveTimerRef.current || isRemoteUpdatingRef.current || !getAuthToken()) return;
       try {
-        const res = await fetch('/api/crm/status');
+        const res = await fetch('/api/crm/status', { headers: getAuthHeaders() });
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
         if (!res.ok) return;
         const status = await res.json();
         if (status.success && status.lastUpdated && status.lastUpdated > lastSyncedTimestampRef.current) {
@@ -362,10 +441,13 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }, 10000);
 
     const onFocus = async () => {
-      // Não sobrescreve edições locais pendentes de envio
-      if (saveTimerRef.current || isRemoteUpdatingRef.current) return;
+      if (saveTimerRef.current || isRemoteUpdatingRef.current || !getAuthToken()) return;
       try {
-        const res = await fetch('/api/crm/status');
+        const res = await fetch('/api/crm/status', { headers: getAuthHeaders() });
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
         if (!res.ok) return;
         const status = await res.json();
         if (status.success && status.lastUpdated && status.lastUpdated > lastSyncedTimestampRef.current) {
@@ -379,11 +461,11 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       clearInterval(interval);
       window.removeEventListener('focus', onFocus);
     };
-  }, [refreshFromServer]);
+  }, [currentUser, refreshFromServer, handleUnauthorized]);
 
-  // 2. Salva alterações no Servidor Central e em cache local para todos os dispositivos
+  // 2. Salva alterações no Servidor Central e em cache local (somente autenticado; sem gravar usuários)
   useEffect(() => {
-    if (!isInitialLoadCompletedRef.current || isRemoteUpdatingRef.current) {
+    if (!currentUser || !getAuthToken() || !isInitialLoadCompletedRef.current || isRemoteUpdatingRef.current) {
       return;
     }
 
@@ -395,26 +477,29 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       deals,
       propostas,
       visitas,
-      atividades,
-      users
+      atividades
     };
 
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-      localStorage.setItem(USERS_KEY, JSON.stringify(users));
     } catch (e) {
       console.error('Erro ao salvar em cache local', e);
     }
 
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(async () => {
+      if (!getAuthToken()) return;
       try {
         setIsSyncing(true);
         const res = await fetch('/api/crm/data', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(payload)
         });
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
         if (res.ok) {
           const result = await res.json();
           if (result.lastUpdated) {
@@ -433,128 +518,219 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, [empresa, produtos, leads, clientes, deals, propostas, visitas, atividades, users]);
+  }, [currentUser, empresa, produtos, leads, clientes, deals, propostas, visitas, atividades, handleUnauthorized]);
 
-  // Auth methods
-  const login = useCallback((userStr: string, passStr: string): boolean => {
-    const u = userStr.trim().toLowerCase();
-    const found = users.find(x => x.user.toLowerCase() === u && (x.pass === passStr || x.senha === passStr));
-    if (found) {
-      if (found.ativo === false) {
-        addToast('Este usuário está inativo/bloqueado. Entre em contato com o administrador.', 'error');
-        return false;
+  // Auth methods (autenticação real no servidor com hash scrypt e token Bearer em memória)
+  const login = useCallback(async (userStr: string, passStr: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user: userStr.trim(),
+          pass: passStr
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success || !json.token || !json.user) {
+        const msg = json.error || 'Usuário ou senha incorretos.';
+        addToast(msg, 'error');
+        return { ok: false, error: msg };
       }
-      setCurrentUser(found);
-      try {
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify(found));
-        localStorage.setItem(SESSION_KEY, JSON.stringify(found));
-      } catch {}
-      addToast(`Bem-vindo, ${found.nome || found.user}!`, 'success');
+
+      setAuthToken(json.token);
+      setCurrentUser(json.user);
+      addToast(`Bem-vindo, ${json.user.nome || json.user.user}!`, 'success');
 
       // Auto-pull from Supabase if configured
       const cfg = getSupabaseConfig();
       if (cfg.enabled && cfg.url && cfg.anonKey) {
-        pullAllDataFromSupabase().then(res => {
-          if (res.ok && res.data) {
-            if (res.data.empresa) setEmpresa(res.data.empresa);
-            if (res.data.produtos?.length) setProdutos(res.data.produtos);
-            if (res.data.leads) setLeads(res.data.leads);
-            if (res.data.clientes) setClientes(res.data.clientes);
-            if (res.data.deals) setDeals(res.data.deals);
-            if (res.data.propostas) setPropostas(res.data.propostas);
-            if (res.data.visitas) setVisitas(res.data.visitas);
-            if (res.data.atividades) setAtividades(res.data.atividades);
+        pullAllDataFromSupabase().then(syncRes => {
+          if (syncRes.ok && syncRes.data) {
+            if (syncRes.data.empresa) setEmpresa(syncRes.data.empresa);
+            if (syncRes.data.produtos?.length) setProdutos(syncRes.data.produtos);
+            if (syncRes.data.leads) setLeads(syncRes.data.leads);
+            if (syncRes.data.clientes) setClientes(syncRes.data.clientes);
+            if (syncRes.data.deals) setDeals(syncRes.data.deals);
+            if (syncRes.data.propostas) setPropostas(syncRes.data.propostas);
+            if (syncRes.data.visitas) setVisitas(syncRes.data.visitas);
+            if (syncRes.data.atividades) setAtividades(syncRes.data.atividades);
             addToast('Dados sincronizados com o Supabase!', 'success');
           }
         });
       }
-      return true;
+      return { ok: true };
+    } catch {
+      const msg = 'Não foi possível conectar ao servidor de autenticação.';
+      addToast(msg, 'error');
+      return { ok: false, error: msg };
     }
-    addToast('Usuário ou senha inválidos.', 'error');
-    return false;
-  }, [users, addToast]);
+  }, [addToast]);
+
+  const setupInitialAdmin = useCallback(async (data: { nome: string; user: string; pass: string }): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch('/api/auth/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success || !json.token || !json.user) {
+        const msg = json.error || 'Não foi possível criar o administrador inicial.';
+        addToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+
+      setAuthToken(json.token);
+      setAuthNeedsSetup(false);
+      setCurrentUser(json.user);
+      addToast('Administrador configurado com sucesso! Acesso protegido por senha.', 'success');
+      return { ok: true };
+    } catch {
+      const msg = 'Falha ao comunicar com o servidor durante a configuração inicial.';
+      addToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+  }, [addToast]);
 
   const logout = useCallback(() => {
+    if (getAuthToken()) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: getAuthHeaders()
+      }).catch(() => {});
+    }
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    clearAuthToken();
     setCurrentUser(null);
+    setUsers([]);
+    isInitialLoadCompletedRef.current = false;
     try {
-      sessionStorage.removeItem(SESSION_KEY);
-      localStorage.removeItem(SESSION_KEY);
+      sessionStorage.removeItem(LEGACY_SESSION_KEY);
+      localStorage.removeItem(LEGACY_SESSION_KEY);
     } catch {}
-    addToast('Sessão encerrada.', 'info');
+    addToast('Sessão encerrada com segurança.', 'info');
   }, [addToast]);
 
-  const saveUser = useCallback((userObj: Partial<UserAccount> & { user: string }) => {
-    setUsers(prev => {
-      const password = userObj.pass || userObj.senha || '1234';
-      if (userObj.id) {
-        return prev.map(u => {
-          if (u.id === userObj.id) {
-            return {
-              ...u,
-              ...userObj,
-              pass: password,
-              senha: password,
-              permissoes: userObj.permissoes ?? u.permissoes
-            } as UserAccount;
-          }
-          return u;
-        });
+  const saveUser = useCallback(async (userObj: Partial<UserAccount> & { user: string }): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/auth/users', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(userObj)
+      });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return false;
       }
-      const newUser: UserAccount = {
-        id: 'u_' + Date.now().toString(36),
-        nome: userObj.nome || userObj.user,
-        user: userObj.user.toLowerCase().trim(),
-        pass: password,
-        senha: password,
-        email: userObj.email || '',
-        cargo: userObj.cargo || '',
-        telefone: userObj.telefone || '',
-        role: userObj.role || 'vendedor',
-        ativo: userObj.ativo !== false,
-        permissoes: userObj.permissoes,
-        criadoEm: new Date().toISOString()
-      };
-      return [...prev, newUser];
-    });
-    addToast('Usuário salvo com sucesso!', 'success');
-  }, [addToast]);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        addToast(json.error || 'Erro ao salvar usuário.', 'error');
+        return false;
+      }
+      if (Array.isArray(json.users)) {
+        setUsers(json.users);
+      }
+      addToast('Usuário salvo com sucesso!', 'success');
+      return true;
+    } catch {
+      addToast('Não foi possível salvar o usuário no servidor.', 'error');
+      return false;
+    }
+  }, [addToast, handleUnauthorized]);
 
-  const addUsuario = useCallback((user: Omit<UserAccount, 'id'>) => {
-    saveUser(user);
+  const addUsuario = useCallback(async (user: Omit<UserAccount, 'id'>): Promise<boolean> => {
+    return saveUser(user);
   }, [saveUser]);
 
-  const updateUsuario = useCallback((id: string, user: Partial<UserAccount>) => {
-    saveUser({ id, ...user, user: user.user || '' });
+  const updateUsuario = useCallback(async (id: string, user: Partial<UserAccount>): Promise<boolean> => {
+    return saveUser({ id, ...user, user: user.user || '' });
   }, [saveUser]);
 
-  const deleteUser = useCallback((id: string) => {
-    setUsers(prev => prev.filter(u => u.id !== id));
-    addToast('Usuário removido.', 'info');
-  }, [addToast]);
+  const deleteUser = useCallback(async (id: string): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/auth/users/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders()
+      });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return false;
+      }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        addToast(json.error || 'Erro ao remover usuário.', 'error');
+        return false;
+      }
+      if (Array.isArray(json.users)) {
+        setUsers(json.users);
+      }
+      addToast('Usuário removido.', 'info');
+      return true;
+    } catch {
+      addToast('Não foi possível remover o usuário no servidor.', 'error');
+      return false;
+    }
+  }, [addToast, handleUnauthorized]);
 
   const deleteUsuario = deleteUser;
 
-  const toggleUserStatus = useCallback((id: string) => {
-    setUsers(prev => prev.map(u => {
-      if (u.id === id) {
-        const newStatus = u.ativo === false;
-        addToast(`Usuário "${u.nome || u.user}" ${newStatus ? 'ativado' : 'desativado'}.`, 'info');
-        return { ...u, ativo: newStatus };
+  const toggleUserStatus = useCallback(async (id: string): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/auth/users/${encodeURIComponent(id)}/toggle`, {
+        method: 'POST',
+        headers: getAuthHeaders()
+      });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return false;
       }
-      return u;
-    }));
-  }, [addToast]);
-
-  const updateMyPassword = useCallback((oldP: string, newP: string): boolean => {
-    if (!currentUser) return false;
-    if (currentUser.pass !== oldP) {
-      addToast('Senha atual incorreta.', 'error');
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        addToast(json.error || 'Erro ao alterar status do usuário.', 'error');
+        return false;
+      }
+      if (Array.isArray(json.users)) {
+        setUsers(json.users);
+        const updated = json.users.find((u: UserAccount) => u.id === id);
+        if (updated) {
+          addToast(`Usuário "${updated.nome || updated.user}" ${updated.ativo !== false ? 'ativado' : 'bloqueado'}.`, 'info');
+        }
+      }
+      return true;
+    } catch {
+      addToast('Não foi possível atualizar o status do usuário.', 'error');
       return false;
     }
-    setUsers(prev => prev.map(u => u.id === currentUser.id ? { ...u, pass: newP } : u));
-    setCurrentUser(prev => prev ? { ...prev, pass: newP } : null);
-    addToast('Senha alterada com sucesso!', 'success');
-    return true;
+  }, [addToast, handleUnauthorized]);
+
+  const updateMyPassword = useCallback(async (oldP: string, newP: string): Promise<boolean> => {
+    if (!currentUser) return false;
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ oldPassword: oldP, newPassword: newP })
+      });
+      if (res.status === 401) {
+        const json = await res.json().catch(() => ({}));
+        addToast(json.error || 'Senha atual incorreta.', 'error');
+        return false;
+      }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        addToast(json.error || 'Não foi possível alterar a senha.', 'error');
+        return false;
+      }
+      addToast('Senha alterada com sucesso!', 'success');
+      return true;
+    } catch {
+      addToast('Erro ao comunicar com o servidor para alterar a senha.', 'error');
+      return false;
+    }
   }, [currentUser, addToast]);
 
   // Empresa
@@ -806,7 +982,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // Immediate server save to guarantee disk persistence
     fetch('/api/crm/proposta', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ proposta: newProp })
     }).catch(err => console.warn('Erro ao salvar proposta no servidor:', err));
 
@@ -882,7 +1058,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (savedProp) {
       fetch('/api/crm/proposta', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ proposta: savedProp })
       }).catch(err => console.warn('Erro ao atualizar proposta no servidor:', err));
     }
@@ -899,8 +1075,10 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return list;
     });
 
-    fetch(`/api/crm/proposta/${id}`, { method: 'DELETE' })
-      .catch(err => console.warn('Erro ao excluir proposta no servidor:', err));
+    fetch(`/api/crm/proposta/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders()
+    }).catch(err => console.warn('Erro ao excluir proposta no servidor:', err));
 
     addToast('Proposta removida.', 'info');
   }, [addToast]);
@@ -1123,7 +1301,6 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (Array.isArray(data.propostas)) setPropostas(data.propostas);
       if (Array.isArray(data.visitas)) setVisitas(data.visitas);
       if (Array.isArray(data.atividades)) setAtividades(data.atividades);
-      if (Array.isArray(data.users) && data.users.length > 0) setUsers(data.users);
 
       const payload = {
         empresa: data.empresa || empresa,
@@ -1133,15 +1310,11 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         deals: Array.isArray(data.deals) ? data.deals : deals,
         propostas: Array.isArray(data.propostas) ? data.propostas : propostas,
         visitas: Array.isArray(data.visitas) ? data.visitas : visitas,
-        atividades: Array.isArray(data.atividades) ? data.atividades : atividades,
-        users: Array.isArray(data.users) ? data.users : users
+        atividades: Array.isArray(data.atividades) ? data.atividades : atividades
       };
 
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-        if (Array.isArray(data.users)) {
-          localStorage.setItem(USERS_KEY, JSON.stringify(data.users));
-        }
       } catch (e) {
         console.warn('Falha ao salvar no cache local:', e);
       }
@@ -1149,9 +1322,13 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         const res = await fetch('/api/crm/data', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(payload)
         });
+        if (res.status === 401) {
+          handleUnauthorized();
+          return { ok: false, message: 'Sessão expirada. Faça login novamente.' };
+        }
         if (res.ok) {
           const resJson = await res.json();
           if (resJson.lastUpdated) {
@@ -1174,7 +1351,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         isRemoteUpdatingRef.current = false;
       }, 300);
     }
-  }, [empresa, produtos, leads, clientes, deals, propostas, visitas, atividades, users, addToast]);
+  }, [empresa, produtos, leads, clientes, deals, propostas, visitas, atividades, addToast, handleUnauthorized]);
 
   return (
     <CrmContext.Provider
@@ -1182,7 +1359,12 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         currentUser,
         users,
         usuarios: users,
+        authNeedsSetup,
+        authStatusLoading,
+        hasEnvAdmin,
+        loginBranding,
         login,
+        setupInitialAdmin,
         logout,
         saveUser,
         addUsuario,
