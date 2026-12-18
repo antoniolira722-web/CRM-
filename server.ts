@@ -565,8 +565,11 @@ function writeStore(data: any): boolean {
 const SESSION_SECRET =
   (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
     ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex'));
+    : process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length >= 6
+      ? crypto.createHash('sha256').update(`fera-crm-session:${process.env.ADMIN_PASSCODE.trim()}`).digest('hex')
+      : crypto.randomBytes(32).toString('hex'));
 
+const SESSION_COOKIE_NAME = 'crm_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 horas
 const revokedTokens = new Map<string, number>();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
@@ -760,17 +763,79 @@ function needsFirstRunSetup(store: any): boolean {
   return !hasConfiguredAdminInStore(store);
 }
 
-function extractBearerToken(req: Request): string | null {
+function isHttpsRequest(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return req.secure || proto === 'https';
+}
+
+function setSessionCookie(req: Request, res: Response, token: string) {
+  const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  const secure = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAgeSec}`,
+    secure ? 'SameSite=None' : 'SameSite=Lax'
+  ];
+  if (secure) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response) {
+  const secure = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+    secure ? 'SameSite=None' : 'SameSite=Lax'
+  ];
+  if (secure) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function parseCookieToken(req: Request): string | null {
+  const raw = req.headers.cookie;
+  if (!raw || typeof raw !== 'string') return null;
+  const cookies = raw.split(';');
+  for (const part of cookies) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim()) || null;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function extractAuthToken(req: Request): { token: string | null; source: 'bearer' | 'cookie' | null } {
   const auth = req.headers.authorization;
-  if (!auth || typeof auth !== 'string') return null;
-  if (!auth.startsWith('Bearer ')) return null;
-  return auth.slice(7).trim() || null;
+  if (auth && typeof auth === 'string' && auth.startsWith('Bearer ')) {
+    const t = auth.slice(7).trim();
+    if (t) return { token: t, source: 'bearer' };
+  }
+  const cookieToken = parseCookieToken(req);
+  if (cookieToken) return { token: cookieToken, source: 'cookie' };
+  return { token: null, source: null };
 }
 
 function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  const token = extractBearerToken(req);
+  const { token, source } = extractAuthToken(req);
   if (!token) {
     return res.status(401).json({ success: false, error: 'Autenticação necessária. Faça login para continuar.' });
+  }
+
+  // Proteção contra CSRF em requisições mutáveis autenticadas exclusivamente via cookie
+  if (source === 'cookie' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) {
+    if (req.headers['x-crm-client'] !== '1') {
+      return res.status(403).json({ success: false, error: 'Cabeçalho de segurança ausente.' });
+    }
   }
 
   const payload = verifySessionToken(token);
@@ -925,6 +990,7 @@ app.post('/api/auth/setup', (req, res) => {
     }
 
     const token = signSessionToken(adminUser);
+    setSessionCookie(req, res, token);
     res.json({
       success: true,
       token,
@@ -969,6 +1035,7 @@ app.post('/api/auth/login', (req, res) => {
           ? { ...existingAdmin, ativo: true }
           : { id: 'env-admin', nome: 'Administrador', user: username, role: 'admin', ativo: true };
         const token = signSessionToken(adminAccount);
+        setSessionCookie(req, res, token);
         return res.json({
           success: true,
           token,
@@ -994,6 +1061,7 @@ app.post('/api/auth/login', (req, res) => {
 
     clearFailedLogins(ip);
     const token = signSessionToken(found);
+    setSessionCookie(req, res, token);
     res.json({
       success: true,
       token,
@@ -1004,11 +1072,12 @@ app.post('/api/auth/login', (req, res) => {
   }
 });
 
-// Logout route (revokes current Bearer token)
+// Logout route (revokes current session token & clears HttpOnly cookie)
 app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
   if (req.authPayload?.jti) {
     revokedTokens.set(req.authPayload.jti, req.authPayload.exp);
   }
+  clearSessionCookie(req, res);
   res.json({ success: true });
 });
 

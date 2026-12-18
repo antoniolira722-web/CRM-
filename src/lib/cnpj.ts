@@ -69,6 +69,7 @@ export async function fetchCnpjData(rawCnpj: string): Promise<{ ok: boolean; dat
   // 1. Tenta o backend Node.js (/api/cnpj/:cnpj)
   try {
     const res = await fetch(`/api/cnpj/${clean}`, {
+      credentials: 'include',
       headers: getAuthHeaders()
     });
     const contentType = res.headers.get('content-type') || '';

@@ -14,7 +14,10 @@ export function clearAuthToken(): void {
 }
 
 export function getAuthHeaders(extra?: Record<string, string>): Record<string, string> {
-  const headers: Record<string, string> = { ...(extra || {}) };
+  const headers: Record<string, string> = {
+    'X-CRM-Client': '1',
+    ...(extra || {})
+  };
   if (inMemoryAuthToken) {
     headers.Authorization = `Bearer ${inMemoryAuthToken}`;
   }

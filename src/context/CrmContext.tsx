@@ -64,7 +64,7 @@ interface CrmContextType {
   hasEnvAdmin: boolean;
   loginBranding: LoginBranding;
   login: (u: string, p: string) => Promise<{ ok: boolean; error?: string }>;
-  setupInitialAdmin: (data: { nome: string; user: string; pass: string }) => Promise<{ ok: boolean; error?: string }>;
+  setupInitialAdmin: (data: { nome?: string; user: string; pass: string }) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
   saveUser: (user: Partial<UserAccount> & { user: string }) => Promise<boolean>;
   addUsuario: (user: Omit<UserAccount, 'id'>) => Promise<boolean>;
@@ -255,11 +255,12 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/auth/status');
+        const res = await fetch('/api/auth/status', { credentials: 'include' });
         if (res.ok) {
           const json = await res.json();
           if (!cancelled && json.success) {
-            setAuthNeedsSetup(Boolean(json.needsSetup));
+            const needsSetup = Boolean(json.needsSetup);
+            setAuthNeedsSetup(needsSetup);
             setHasEnvAdmin(Boolean(json.hasEnvAdmin));
             if (json.empresa) {
               setLoginBranding({
@@ -267,6 +268,22 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 slogan: json.empresa.slogan || DEFAULT_EMPRESA.slogan,
                 logo: json.empresa.logo || ''
               });
+            }
+
+            // Se já houver sessão ativa em cookie HttpOnly, restaura o usuário sem pedir senha ao dar F5
+            if (!needsSetup) {
+              try {
+                const meRes = await fetch('/api/auth/me', {
+                  credentials: 'include',
+                  headers: getAuthHeaders()
+                });
+                if (meRes.ok) {
+                  const meJson = await meRes.json();
+                  if (!cancelled && meJson.success && meJson.user) {
+                    setCurrentUser(meJson.user);
+                  }
+                }
+              } catch {}
             }
           }
         }
@@ -286,10 +303,10 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Sincronizar com o Servidor Central (somente autenticado)
   const refreshFromServer = useCallback(async () => {
-    if (!getAuthToken()) return;
     try {
       setIsSyncing(true);
       const res = await fetch('/api/crm/data', {
+        credentials: 'include',
         headers: getAuthHeaders()
       });
       if (res.status === 401) {
@@ -391,7 +408,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // 1. Carga inicial e sincronização contínua (somente após login autenticado)
   useEffect(() => {
-    if (!currentUser || !getAuthToken()) {
+    if (!currentUser) {
       return;
     }
 
@@ -427,9 +444,12 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     // Monitora alterações feitas por outros computadores/navegadores a cada 10 segundos
     const interval = setInterval(async () => {
-      if (document.hidden || saveTimerRef.current || isRemoteUpdatingRef.current || !getAuthToken()) return;
+      if (document.hidden || saveTimerRef.current || isRemoteUpdatingRef.current) return;
       try {
-        const res = await fetch('/api/crm/status', { headers: getAuthHeaders() });
+        const res = await fetch('/api/crm/status', {
+          credentials: 'include',
+          headers: getAuthHeaders()
+        });
         if (res.status === 401) {
           handleUnauthorized();
           return;
@@ -443,9 +463,12 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }, 10000);
 
     const onFocus = async () => {
-      if (saveTimerRef.current || isRemoteUpdatingRef.current || !getAuthToken()) return;
+      if (saveTimerRef.current || isRemoteUpdatingRef.current) return;
       try {
-        const res = await fetch('/api/crm/status', { headers: getAuthHeaders() });
+        const res = await fetch('/api/crm/status', {
+          credentials: 'include',
+          headers: getAuthHeaders()
+        });
         if (res.status === 401) {
           handleUnauthorized();
           return;
@@ -467,7 +490,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // 2. Salva alterações no Servidor Central e em cache local (somente autenticado; sem gravar usuários)
   useEffect(() => {
-    if (!currentUser || !getAuthToken() || !isInitialLoadCompletedRef.current || isRemoteUpdatingRef.current) {
+    if (!currentUser || !isInitialLoadCompletedRef.current || isRemoteUpdatingRef.current) {
       return;
     }
 
@@ -491,11 +514,11 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(async () => {
       saveTimerRef.current = null;
-      if (!getAuthToken()) return;
       try {
         setIsSyncing(true);
         const res = await fetch('/api/crm/data', {
           method: 'POST',
+          credentials: 'include',
           headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(payload)
         });
@@ -526,11 +549,12 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
   }, [currentUser, empresa, produtos, leads, clientes, deals, propostas, visitas, atividades, handleUnauthorized]);
 
-  // Auth methods (autenticação real no servidor com hash scrypt e token Bearer em memória)
+  // Auth methods (autenticação real no servidor com hash scrypt, cookie HttpOnly e token Bearer em memória)
   const login = useCallback(async (userStr: string, passStr: string): Promise<{ ok: boolean; error?: string }> => {
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           user: userStr.trim(),
@@ -577,16 +601,21 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [addToast]);
 
-  const setupInitialAdmin = useCallback(async (data: { nome: string; user: string; pass: string }): Promise<{ ok: boolean; error?: string }> => {
+  const setupInitialAdmin = useCallback(async (data: { nome?: string; user: string; pass: string }): Promise<{ ok: boolean; error?: string }> => {
     try {
       const res = await fetch('/api/auth/setup', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
+        body: JSON.stringify({
+          nome: data.nome || 'Administrador',
+          user: data.user,
+          pass: data.pass
+        })
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success || !json.token || !json.user) {
-        const msg = json.error || 'Não foi possível criar o administrador inicial.';
+        const msg = json.error || 'Não foi possível criar o usuário inicial.';
         addToast(msg, 'error');
         return { ok: false, error: msg };
       }
@@ -594,7 +623,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setAuthToken(json.token);
       setAuthNeedsSetup(false);
       setCurrentUser(json.user);
-      addToast('Administrador configurado com sucesso! Acesso protegido por senha.', 'success');
+      addToast('Acesso protegido por senha configurado com sucesso!', 'success');
       return { ok: true };
     } catch {
       const msg = 'Falha ao comunicar com o servidor durante a configuração inicial.';
@@ -604,12 +633,11 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [addToast]);
 
   const logout = useCallback(() => {
-    if (getAuthToken()) {
-      fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: getAuthHeaders()
-      }).catch(() => {});
-    }
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders()
+    }).catch(() => {});
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -629,6 +657,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       const res = await fetch('/api/auth/users', {
         method: 'POST',
+        credentials: 'include',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(userObj)
       });
@@ -664,6 +693,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       const res = await fetch(`/api/auth/users/${encodeURIComponent(id)}`, {
         method: 'DELETE',
+        credentials: 'include',
         headers: getAuthHeaders()
       });
       if (res.status === 401) {
@@ -692,6 +722,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       const res = await fetch(`/api/auth/users/${encodeURIComponent(id)}/toggle`, {
         method: 'POST',
+        credentials: 'include',
         headers: getAuthHeaders()
       });
       if (res.status === 401) {
@@ -722,6 +753,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       const res = await fetch('/api/auth/change-password', {
         method: 'POST',
+        credentials: 'include',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ oldPassword: oldP, newPassword: newP })
       });
@@ -801,6 +833,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // Persistência imediata no servidor (sem esperar debounce de 400ms)
     fetch('/api/crm/lead', {
       method: 'POST',
+      credentials: 'include',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ lead: newLead, deal: newDeal })
     })
@@ -887,6 +920,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (updatedLeadSnapshot) {
       fetch('/api/crm/lead', {
         method: 'POST',
+        credentials: 'include',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ lead: updatedLeadSnapshot, deal: updatedDealSnapshot || undefined })
       })
@@ -919,6 +953,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     fetch(`/api/crm/lead/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      credentials: 'include',
       headers: getAuthHeaders()
     })
       .then(async res => {
@@ -1103,6 +1138,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // Immediate server save to guarantee disk persistence
     fetch('/api/crm/proposta', {
       method: 'POST',
+      credentials: 'include',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ proposta: newProp })
     }).catch(err => console.warn('Erro ao salvar proposta no servidor:', err));
@@ -1179,6 +1215,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (savedProp) {
       fetch('/api/crm/proposta', {
         method: 'POST',
+        credentials: 'include',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ proposta: savedProp })
       }).catch(err => console.warn('Erro ao atualizar proposta no servidor:', err));
@@ -1198,6 +1235,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     fetch(`/api/crm/proposta/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      credentials: 'include',
       headers: getAuthHeaders()
     }).catch(err => console.warn('Erro ao excluir proposta no servidor:', err));
 
@@ -1443,6 +1481,7 @@ export const CrmProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         const res = await fetch('/api/crm/data', {
           method: 'POST',
+          credentials: 'include',
           headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(payload)
         });

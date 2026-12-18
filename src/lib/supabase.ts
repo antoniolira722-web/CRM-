@@ -37,15 +37,14 @@ export function saveSupabaseConfig(cfg: SupabaseConfig) {
   localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(cfg));
   cachedClient = null; // force re-creation
   // Also persist to backend server when authenticated so all computers get the config
-  if (getAuthToken()) {
-    try {
-      fetch('/api/crm/supabase-config', {
-        method: 'POST',
-        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(cfg)
-      }).catch(() => {});
-    } catch {}
-  }
+  try {
+    fetch('/api/crm/supabase-config', {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(cfg)
+    }).catch(() => {});
+  } catch {}
 }
 
 let cachedClient: SupabaseClient | null = null;
